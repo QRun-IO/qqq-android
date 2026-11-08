@@ -5,7 +5,7 @@ on:
     tags: ['v*']
 jobs:
   android:
-    uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/android.yaml@native-workflows
+    uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/android.yaml@main
     secrets: inherit
     with:
       node-version: '24.11.1'
