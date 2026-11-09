@@ -15,5 +15,6 @@ jobs:
       tasks: |
         testDebugUnitTest :scanner-host:lintDebug :scanner-host:assembleDebug
         -PscannerTestBuildType=qa :scanner-host:assembleQa :scanner-host:assembleQaAndroidTest
+        :scanner-host:lintRelease :scanner-host:assembleRelease -PscannerVersionName=0.0.0-ci -PscannerVersionCode=1
       emulator-tasks: connectedDebugAndroidTest
       publish-tasks: :qqq:android:core:publishAllPublicationsToGiteaRepository :qqq:android:mobileapp:publishAllPublicationsToGiteaRepository
