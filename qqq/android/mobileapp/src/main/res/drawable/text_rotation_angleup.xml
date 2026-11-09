@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Original artwork: Material Design icons by Google, Apache-2.0.
+  Pinned source: https://raw.githubusercontent.com/google/material-design-icons/d7a78a2ad434d5d38e1b8708c9dd9847cc3ada9b/android/action/text_rotation_angleup/materialicons/black/res/drawable/baseline_text_rotation_angleup_24.xml
+  QQQ Android integration/modifications: Copyright (C) 2004-2024 Kingsrook, LLC.
+  Modified resource naming and Android dimensions/color/tint as recorded in
+  docs/material-icons-provenance.json. Drawing path data matches the pinned source.
+  See NOTICE and docs/third-party/material-design-icons-LICENSE.txt.
+-->
+<vector
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M4.49,4.21L3.43,5.27 7.85,16.4l1.48,-1.48 -0.92,-2.19 3.54,-3.54 2.19,0.92 1.48,-1.48L4.49,4.21zM7.58,11.01L5.36,6.14l4.87,2.23 -2.65,2.64zM20.57,9.33h-4.24l1.41,1.41 -8.84,8.84L10.32,21l8.84,-8.84 1.41,1.41L20.57,9.33z" />
+</vector>
