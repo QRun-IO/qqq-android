@@ -5,10 +5,12 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Build
 import androidx.core.content.ContextCompat
 import java.util.Base64
 
 internal const val HARDWARE_SCAN_SOURCE = "e2e-fixture"
+internal const val E2E_PACKAGE = "io.qrun.mobile.scanner.e2e"
 internal const val E2E_RAW_DATA_EXTRA = "io.qrun.mobile.scanner.e2e.raw_data"
 internal const val E2E_RAW_DATA_BASE64_EXTRA = "io.qrun.mobile.scanner.e2e.raw_data_base64"
 internal const val E2E_AIM_IDENTIFIER_EXTRA = "io.qrun.mobile.scanner.e2e.aim_identifier"
@@ -22,9 +24,34 @@ internal fun e2eRawData(raw: ByteArray?, base64: String?): ByteArray? = raw ?: b
 }
 
 /*******************************************************************************
- ** Disposable E2E package only. No debug/release source set contains this ingress.
+ ** An Android SDK emulator image, judged conservatively from android.os.Build: every signal must agree.
+ ** The virtual board (goldfish/ranchu), an `sdk_` product, an SDK model name, and a fingerprint that names
+ ** that same product. A real handheld fails the first test; one odd property never passes alone.
  *******************************************************************************/
-internal fun createScannerDriver(context: Context): ScannerDriver = object : ScannerDriver {
+internal fun isAndroidEmulator(hardware: String?, product: String?, model: String?, fingerprint: String?): Boolean =
+   (hardware == "goldfish" || hardware == "ranchu") &&
+      product != null && product.startsWith("sdk_") &&
+      model != null && (model.startsWith("sdk_") || model.startsWith("Android SDK built for ")) &&
+      fingerprint != null && fingerprint.contains("/$product/")
+
+/*******************************************************************************
+ ** The disposable E2E package may take fixture scans anywhere, as before. Any other package that carries
+ ** this source (the `emu` build type uses the normal application ID) may do so only on an emulator.
+ *******************************************************************************/
+internal fun scanFixtureAllowed(packageName: String, hardware: String?, product: String?, model: String?, fingerprint: String?): Boolean =
+   packageName == E2E_PACKAGE || isAndroidEmulator(hardware, product, model, fingerprint)
+
+/*******************************************************************************
+ ** E2E and emulator test builds only. No debug/qa/release source set contains this ingress, and off the
+ ** disposable E2E package there is no driver at all unless the device is an Android emulator.
+ *******************************************************************************/
+internal fun createScannerDriver(context: Context): ScannerDriver? =
+   if (scanFixtureAllowed(context.packageName, Build.HARDWARE, Build.PRODUCT, Build.MODEL, Build.FINGERPRINT)) fixtureScannerDriver(context) else null
+
+/*******************************************************************************
+ ** Takes one broadcast per pending read, only while the scanner widget holds it open.
+ *******************************************************************************/
+private fun fixtureScannerDriver(context: Context): ScannerDriver = object : ScannerDriver {
    private var listener: ScannerDriver.Listener? = null
    private var registered = false
    private var pending = false

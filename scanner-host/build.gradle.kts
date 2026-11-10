@@ -13,7 +13,7 @@ aboutLibraries {
    fetchRemoteLicense = false
    fetchRemoteFunding = false
    includePlatform = false
-   filterVariants = arrayOf("debug", "release", "e2e", "qa")
+   filterVariants = arrayOf("debug", "release", "e2e", "qa", "emu")
    // The plugin also scans compile classpaths. This SDK is not redistributed;
    // verifyEmdkSdk separately forbids it in every runtime classpath.
    exclusionPatterns = listOf(Regex("^com\\.symbol:emdk$").toPattern())
@@ -26,7 +26,7 @@ aboutLibraries {
 // changing a selected dependency can reuse the previous dependency_cache.json.
 tasks.withType<com.mikepenz.aboutlibraries.plugin.AboutLibrariesCollectorTask>().configureEach {
    inputs.property("resolvedDependencyCoordinates", providers.provider {
-      listOf("debug", "release", "e2e", "qa").flatMap { variant ->
+      listOf("debug", "release", "e2e", "qa", "emu").flatMap { variant ->
          listOf("CompileClasspath", "RuntimeClasspath").flatMap { suffix ->
             val configurationName = "$variant$suffix"
             configurations.getByName(configurationName).incoming.resolutionResult.allComponents.map { component ->
@@ -89,11 +89,22 @@ android {
          applicationIdSuffix = ".qa"
          matchingFallbacks += "debug"
       }
+      // Emulator-only test build: the E2E scan fixture under the normal application ID, so a server that
+      // registers only the normal sign-in callback accepts it. Debug-signed, so it can never update or sit
+      // beside the production-signed application, and its fixture driver refuses to exist off an emulator.
+      create("emu") {
+         initWith(getByName("debug"))
+         versionNameSuffix = "-emu"
+         matchingFallbacks += "debug"
+      }
    }
    testBuildType = scannerTestBuildType
    sourceSets.getByName("debug").java.srcDir("src/production/java")
    sourceSets.getByName("release").java.srcDir("src/production/java")
    sourceSets.getByName("qa").java.srcDir("src/production/java")
+   // Only the fixture driver and its tests are shared; the E2E manifest and network security config are not.
+   sourceSets.getByName("emu").java.srcDir("src/e2e/java")
+   sourceSets.getByName("testEmu").java.srcDir("src/testE2e/java")
    if(scannerTestBuildType == "qa") {
       sourceSets.getByName("androidTestQa").java.srcDir("src/qaAndroidTest/java")
       sourceSets.getByName("androidTestQa").manifest.srcFile("src/qaAndroidTest/AndroidManifest.xml")
@@ -148,7 +159,7 @@ val verifyEmdkSdk = tasks.register("verifyEmdkSdk") {
          }.artifacts.artifacts
          check(vendorRuntime.isEmpty()) { "Zebra EMDK must remain compile-only; found in ${runtime.name}" }
       }
-      listOf("debug", "release", "e2e", "qa").forEach { variant ->
+      listOf("debug", "release", "e2e", "qa", "emu").forEach { variant ->
          val artifacts = configurations.getByName("${variant}CompileClasspath").incoming.artifactView {
             componentFilter {
                it is org.gradle.api.artifacts.component.ModuleComponentIdentifier && it.group == "com.symbol" && it.module == "emdk"

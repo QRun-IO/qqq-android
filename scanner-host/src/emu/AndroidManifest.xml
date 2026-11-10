@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+   <!-- Emulator-only test build under the normal application ID. Only the label differs from the main manifest:
+        cleartext stays off and there is no network security config, so HTTPS with system trust is the only transport. -->
+   <application android:label="QQQ Mobile EMULATOR TEST" tools:replace="android:label" />
+</manifest>
