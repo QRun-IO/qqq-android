@@ -4,10 +4,10 @@ package io.qrun.mobile.scanner
 import com.kingsrook.qqq.frontend.android.core.controllers.UiApiCompatibility
 import com.kingsrook.qqq.frontend.android.core.controllers.MOBILE_SCANNERS_PATH
 import com.kingsrook.qqq.frontend.android.core.controllers.ANDROID_CLIENT
+import com.kingsrook.qqq.frontend.android.core.controllers.slowLinkCallTimeouts
 import java.net.URI
 import java.time.Instant
 import java.util.ArrayDeque
-import java.util.concurrent.TimeUnit
 import kotlin.math.pow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -137,8 +137,8 @@ internal class HostRuntime(private val server: String, val diagnostics: Diagnost
     *******************************************************************************/
    suspend fun verifyCompatibility() = withContext(Dispatchers.IO) { compatibility.verify() }
 
-   private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-      .callTimeout(5, TimeUnit.SECONDS).build()
+   internal val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+      .slowLinkCallTimeouts().build()
 
    /*******************************************************************************
     ** Bound presentation responses and record safe outcomes while preserving coroutine cancellation.

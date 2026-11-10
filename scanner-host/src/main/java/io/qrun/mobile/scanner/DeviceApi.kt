@@ -9,6 +9,7 @@ import android.os.Build
 import com.kingsrook.qqq.frontend.android.core.controllers.RequestOutcome
 import com.kingsrook.qqq.frontend.android.core.controllers.RequestOutcomeInterceptor
 import com.kingsrook.qqq.frontend.android.core.controllers.SameOriginInterceptor
+import com.kingsrook.qqq.frontend.android.core.controllers.slowLinkTimeouts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -23,6 +24,12 @@ import org.json.JSONObject
 class EnrollmentConflict : IllegalStateException("Registration already exists but its credentials were not received. Start a new registration and ask the administrator to approve it.")
 
 /*******************************************************************************
+ ** Device enrollment and status client: small calls with the shared slow-link limits and, as before, no call timeout.
+ *******************************************************************************/
+internal fun deviceApiClient(onRequestOutcome: (RequestOutcome) -> Unit): OkHttpClient = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+   .slowLinkTimeouts().addInterceptor(RequestOutcomeInterceptor(onRequestOutcome)).addInterceptor(SameOriginInterceptor()).build()
+
+/*******************************************************************************
  ** The native QQQ session also authenticates device management.
  *******************************************************************************/
 class DeviceApi(
@@ -33,8 +40,7 @@ class DeviceApi(
       private set
    var displayName: String = ""
       private set
-   private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-      .addInterceptor(RequestOutcomeInterceptor(onRequestOutcome)).addInterceptor(SameOriginInterceptor()).build()
+   private val client = deviceApiClient(onRequestOutcome)
 
    /*******************************************************************************
     ** Check enrollment on demand; approval remains a server-side decision.

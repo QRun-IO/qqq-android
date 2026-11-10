@@ -345,18 +345,18 @@ class NetworkQQQRepositoryTest {
    }
 
    /*******************************************************************************
-    ** Only metadata gets the long limit: other calls keep the short default and still fail fast.
+    ** Since 1.0.5 other calls also survive a server that answers after the old 10 second read timeout
+    ** (NetworkTimeoutsTest asserts the configured limits).
     *******************************************************************************/
    @Test
-   fun otherCallsStillUseTheShortDefaultTimeout() = runBlocking() {
+   fun otherCallsSurviveAServerThatAnswersAfterTheOldDefaultTimeout() = runBlocking() {
       MockWebServer().use { server ->
          server.enqueue(MockResponse().setBody(VERSION_FIXTURE))
          server.enqueue(MockResponse().setHeadersDelay(12, java.util.concurrent.TimeUnit.SECONDS).setBody("""{"records":[]}"""))
          val origin = server.url("/").toString()
          val repository = NetworkQQQRepository(origin)
          repository.setEnvironment(Environment("test", origin))
-         val failure = runCatching { repository.queryRecords("items", "id", 0, 10) }.exceptionOrNull()
-         assertTrue(failure is java.io.InterruptedIOException)
+         assertTrue(repository.queryRecords("items", "id", 0, 10).isEmpty())
       }
    }
 }

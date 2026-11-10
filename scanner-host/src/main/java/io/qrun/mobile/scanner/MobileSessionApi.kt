@@ -3,11 +3,13 @@ package io.qrun.mobile.scanner
 
 import com.kingsrook.qqq.frontend.android.core.controllers.ANDROID_CLIENT
 import com.kingsrook.qqq.frontend.android.core.controllers.MOBILE_SCANNERS_PATH
+import com.kingsrook.qqq.frontend.android.core.controllers.NetworkTimeouts
 import com.kingsrook.qqq.frontend.android.core.controllers.RequestOutcome
 import com.kingsrook.qqq.frontend.android.core.controllers.RequestOutcomeInterceptor
 import com.kingsrook.qqq.frontend.android.core.controllers.SameOriginInterceptor
 import com.kingsrook.qqq.frontend.android.core.controllers.UiApiCompatibility
 import com.kingsrook.qqq.frontend.android.core.controllers.UiApiException
+import com.kingsrook.qqq.frontend.android.core.controllers.slowLinkCallTimeouts
 import android.os.Build
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -62,8 +64,13 @@ internal class MobileSessionApi(
       fun installedVersions(): Map<String, String?> = mapOf("osVersion" to Build.VERSION.RELEASE, "appVersion" to BuildConfig.VERSION_NAME)
    }
 
-   private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-      .callTimeout(5, TimeUnit.SECONDS).addInterceptor(RequestOutcomeInterceptor(onOutcome)).addInterceptor(SameOriginInterceptor()).build()
+   // Heartbeats report the device as online; a 5 second limit abandoned any heartbeat a slow link needed longer to deliver.
+   internal val heartbeatClient = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+      .slowLinkCallTimeouts().addInterceptor(RequestOutcomeInterceptor(onOutcome)).addInterceptor(SameOriginInterceptor()).build()
+
+   // Ending the session and live screen frames stay short (see NetworkTimeouts.BEST_EFFORT_CALL_SECONDS).
+   internal val bestEffortClient = heartbeatClient.newBuilder()
+      .callTimeout(NetworkTimeouts.BEST_EFFORT_CALL_SECONDS, TimeUnit.SECONDS).build()
 
    /*******************************************************************************
     ** Send the current eligible session metadata and accept only the server's bounded lease policy.
@@ -87,7 +94,7 @@ internal class MobileSessionApi(
          "stepName" to state.stepName, "screenLabel" to state.label, "captureBlockedReason" to state.blockedReason
       )
          .forEach { (name, value) -> json.put(name, value ?: JSONObject.NULL) }
-      return SessionHeartbeat.parse(post(session, "/sessions/heartbeat", json, 200))
+      return SessionHeartbeat.parse(post(session, "/sessions/heartbeat", json, 200, heartbeatClient))
    }
 
    /*******************************************************************************
@@ -112,7 +119,7 @@ internal class MobileSessionApi(
    /*******************************************************************************
     ** Verify compatibility and close bounded responses while connecting coroutine cancellation to the HTTP call.
     *******************************************************************************/
-   private suspend fun post(session: String, path: String, body: JSONObject, expected: Int): String = withContext(Dispatchers.IO)
+   private suspend fun post(session: String, path: String, body: JSONObject, expected: Int, client: OkHttpClient = bestEffortClient): String = withContext(Dispatchers.IO)
    {
       require(session.isNotBlank())
       require(compatibility.server == server)

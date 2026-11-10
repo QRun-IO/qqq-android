@@ -2,7 +2,6 @@
 package com.kingsrook.qqq.frontend.android.core.controllers
 
 import java.io.IOException
-import java.util.concurrent.TimeUnit
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -38,8 +37,8 @@ class UiApiCompatibility(
    val server: String, private val requireMobileScanners: Boolean = false,
    private val observer: (RequestOutcome) -> Unit = {}
 ) {
-   private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-      .callTimeout(5, TimeUnit.SECONDS).addInterceptor(RequestOutcomeInterceptor(observer)).build()
+   internal val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+      .slowLinkCallTimeouts().addInterceptor(RequestOutcomeInterceptor(observer)).build()
 
    @Volatile
    private var verified: UiApiVersion? = null

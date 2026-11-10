@@ -51,12 +51,16 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /*******************************************************************************
- ** Ceiling for loading the server's metadata (GET /qqq/v1/metaData). That response is large (about 1.7 MB for a
- ** platform administrator on the staging server) and the server needs 4 to 8 seconds to build it, so the default
- ** 10 second OkHttp read timeout expired on handhelds. Only this one call gets the long limit; every other call
- ** keeps the short defaults.
+ ** Ceiling for loading the server's metadata (GET /qqq/v1/metaData). That response is large (about 1.7 MB before
+ ** compression for a platform administrator) and the server needs seconds to build it, so the default 10 second
+ ** OkHttp read timeout expired on handhelds. The value lives with the other limits in NetworkTimeouts.
  *******************************************************************************/
-const val METADATA_LOAD_TIMEOUT_SECONDS = 60L
+const val METADATA_LOAD_TIMEOUT_SECONDS = NetworkTimeouts.METADATA_LOAD_SECONDS
+
+/*******************************************************************************
+ ** The HTTP clients of one server: ordinary calls, the metadata load, and process init and step.
+ *******************************************************************************/
+internal class RepositoryClients(val standard: OkHttpClient, val metaData: OkHttpClient, val process: OkHttpClient)
 
 
 /*******************************************************************************
@@ -68,6 +72,8 @@ class NetworkQQQRepository(private var baseUrl: String, @Volatile var requestObs
 
    private val qqqApiServiceMap: MutableMap<String, QQQApiService> = mutableMapOf()
    private val metaDataApiServiceMap: MutableMap<String, QQQApiService> = mutableMapOf()
+   private val processApiServiceMap: MutableMap<String, QQQApiService> = mutableMapOf()
+   internal val clientsByServer: MutableMap<String, RepositoryClients> = mutableMapOf()
 
    /*******************************************************************************
     *******************************************************************************/
@@ -82,6 +88,10 @@ class NetworkQQQRepository(private var baseUrl: String, @Volatile var requestObs
             .readTimeout(metaDataTimeoutMillis, TimeUnit.MILLISECONDS)
             .build()
          metaDataApiServiceMap[baseUrl] = buildRetrofit(baseUrl, metaDataClient).create(QQQApiService::class.java)
+         // No call timeout, as before: only the wait for the server's bytes is longer.
+         val processClient = client.newBuilder().slowLinkTimeouts(NetworkTimeouts.PROCESS_STEP_SECONDS).build()
+         processApiServiceMap[baseUrl] = buildRetrofit(baseUrl, processClient).create(QQQApiService::class.java)
+         clientsByServer[baseUrl] = RepositoryClients(client, metaDataClient, processClient)
       }
 
       // retrofit = buildRetrofit()
@@ -99,11 +109,12 @@ class NetworkQQQRepository(private var baseUrl: String, @Volatile var requestObs
    }
 
    /*******************************************************************************
-    ** Build the shared client (same-origin, session, compatibility and error interceptors) with default timeouts.
+    ** Build the shared client (same-origin, session, compatibility and error interceptors) with the small-call limits.
     *******************************************************************************/
    private fun buildClient(baseUrl: String): OkHttpClient {
       return (
             OkHttpClient.Builder()
+               .slowLinkTimeouts()
                .followRedirects(false)
                .followSslRedirects(false)
                .addInterceptor { chain ->
@@ -350,13 +361,13 @@ class NetworkQQQRepository(private var baseUrl: String, @Volatile var requestObs
    /*******************************************************************************
     *******************************************************************************/
    override suspend fun processInit(processName: String, values: Map<String, Any?>, recordsParam: String?, recordIds: String?, filterJSON: String?, stepTimeoutMillis: Int?): ProcessStepResult {
-      return qqqApiServiceMap[baseUrl]!!.processInit(processName, buildProcessInitOrStepRequestBodyV1(values, recordsParam, recordIds, filterJSON, stepTimeoutMillis))
+      return processApiServiceMap[baseUrl]!!.processInit(processName, buildProcessInitOrStepRequestBodyV1(values, recordsParam, recordIds, filterJSON, stepTimeoutMillis))
    }
 
    /*******************************************************************************
     *******************************************************************************/
    override suspend fun processStep(processName: String, processUUID: String, stepName: String, values: Map<String, Any?>, stepTimeoutMillis: Int?): ProcessStepResult {
-      return qqqApiServiceMap[baseUrl]!!.processStep(processName, processUUID, stepName, buildProcessInitOrStepRequestBodyV1(values, stepTimeoutMillis = stepTimeoutMillis))
+      return processApiServiceMap[baseUrl]!!.processStep(processName, processUUID, stepName, buildProcessInitOrStepRequestBodyV1(values, stepTimeoutMillis = stepTimeoutMillis))
    }
 
    /*******************************************************************************
