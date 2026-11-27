@@ -39,6 +39,8 @@ class NativeSessionLoginTest {
       assertEquals("login", metadata.values.nativeSessionLogin!!.prompt)
       assertEquals("REQUIRED", metadata.values.nativeSessionLogin!!.nonceValidation)
       assertNull((Json.decodeFromString<BaseAuthenticationMetaData>("""{"type":"OAUTH2","name":"old","values":{"clientId":"server-client"}}""") as OAuth2AuthenticationMetaData).values.nativeSessionLogin)
+      assertNull((Json.decodeFromString<BaseAuthenticationMetaData>("""{"type":"OAUTH2","name":"old","values":{"clientId":"server-client"}}""") as OAuth2AuthenticationMetaData).values.userInactivityTimeoutSeconds)
+      assertEquals(900, (Json.decodeFromString<BaseAuthenticationMetaData>("""{"type":"OAUTH2","name":"logoff","values":{"clientId":"server-client","userInactivityTimeoutSeconds":900}}""") as OAuth2AuthenticationMetaData).values.userInactivityTimeoutSeconds)
       val wire = Json.encodeToString(request)
       assertTrue(wire.contains("\"authenticationFlow\":\"AUTHORIZATION_CODE_PKCE_SESSION\""))
       assertTrue(wire.contains("\"expectedNonce\":\"original-nonce-canary-1234\""))
