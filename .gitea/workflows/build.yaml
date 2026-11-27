@@ -12,9 +12,12 @@ jobs:
       commands: |
         node scripts/ci/check-source-standards.mjs
         node --test scripts/ci/scanner-echo-guards.test.mjs
+        # Release gate. It is a command, not a tasks line: the shared workflow runs the tasks lines in a
+        # `while read` loop whose first ./gradlew consumes the rest of the lines from stdin, so a second
+        # tasks line never runs. Here stdin is closed so nothing is swallowed.
+        ./gradlew --console=plain :scanner-host:lintRelease :scanner-host:assembleRelease -PscannerVersionName=0.0.0-ci -PscannerVersionCode=1 < /dev/null
       tasks: |
         testDebugUnitTest :scanner-host:lintDebug :scanner-host:assembleDebug
         -PscannerTestBuildType=qa :scanner-host:assembleQa :scanner-host:assembleQaAndroidTest
-        :scanner-host:lintRelease :scanner-host:assembleRelease -PscannerVersionName=0.0.0-ci -PscannerVersionCode=1
       emulator-tasks: connectedDebugAndroidTest
       publish-tasks: :qqq:android:core:publishAllPublicationsToGiteaRepository :qqq:android:mobileapp:publishAllPublicationsToGiteaRepository
