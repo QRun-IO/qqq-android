@@ -12,6 +12,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kingsrook.qqq.frontend.android.core.controllers.QQQRepository
 import com.kingsrook.qqq.frontend.android.core.model.Environment
+import com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.LogoutResponseV1
 import com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.NativeLogoutData
 import com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.OAuth2AuthenticationMetaData
 import com.kingsrook.qqq.frontend.android.mobileapp.container.QAppContainer
@@ -92,11 +93,11 @@ class OAuth2LogoutTests : BaseTest() {
          /*******************************************************************************
           **
           *******************************************************************************/
-         override suspend fun logoutWithProvider(postLogoutRedirectUri: String): NativeLogoutData? {
+         override suspend fun logoutWithProvider(postLogoutRedirectUri: String): LogoutResponseV1? {
             assertEquals(callback, postLogoutRedirectUri)
             calls.incrementAndGet()
             if (failLocal) error("synthetic transport failure")
-            return NativeLogoutData(issuer, returnedEndpoint, callback, hint)
+            return LogoutResponseV1(LogoutResponseV1.STATUS_LOGGED_OUT, nativeLogoutData = NativeLogoutData(issuer, returnedEndpoint, callback, hint))
          }
       }
       val preferences = MockPreferencesDataStore()

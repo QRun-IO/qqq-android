@@ -79,7 +79,8 @@ interface QQQRepository {
       throw UnsupportedOperationException("Password authentication is unavailable")
 
    /*******************************************************************************
-    ** End the server session before discarding local credentials.
+    ** End the server session before discarding local credentials. Throws when the server reports a failure other than
+    ** 401 (already signed out), so the caller can warn instead of reporting a clean sign-out.
     *******************************************************************************/
    suspend fun logout() {}
 
@@ -91,7 +92,7 @@ interface QQQRepository {
    /*******************************************************************************
     ** Explicit optional company sign-out. Unsupported repositories still perform ordinary logout.
     *******************************************************************************/
-   suspend fun logoutWithProvider(postLogoutRedirectUri: String): com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.NativeLogoutData? {
+   suspend fun logoutWithProvider(postLogoutRedirectUri: String): com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.LogoutResponseV1? {
       logout()
       return null
    }

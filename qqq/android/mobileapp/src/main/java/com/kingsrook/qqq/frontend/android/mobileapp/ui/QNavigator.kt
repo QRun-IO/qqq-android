@@ -130,14 +130,15 @@ class QNavigator(initialController: NavHostController?, val qViewModel: QViewMod
    }
 
    /*******************************************************************************
-    ** Route sign-out through explicit process-exit confirmation so pending work is not silently abandoned.
+    ** Tier 1, app sign-out: ends the QQQ server session and wipes local state; the identity-provider session in the
+    ** browser stays (every sign-in still sends prompt=login and max_age=0). Routed through explicit process-exit
+    ** confirmation so pending work is not silently abandoned.
     *******************************************************************************/
-   fun requestSignOut(providerSignOut: com.kingsrook.qqq.frontend.android.mobileapp.ui.authentication.OAuth2LogoutBinding? = null) =
-      if (providerSignOut != null) requestCompanySignOut(providerSignOut)
-      else requestLeave("Sign out?", "Sign out", alwaysConfirm = true) { qViewModel.requestLogout() }
+   fun requestSignOut() = requestLeave("Sign out?", "Sign out", alwaysConfirm = true) { qViewModel.requestLogout() }
 
    /*******************************************************************************
-    ** The same guarded leave/cancel policy applies to explicitly enabled provider sign-out.
+    ** Tier 2, company sign-out / switch account: tier 1 plus the identity-provider end-session in the browser, so the
+    ** next person must sign in from scratch. The same guarded leave/cancel policy applies.
     *******************************************************************************/
    fun requestCompanySignOut(binding: com.kingsrook.qqq.frontend.android.mobileapp.ui.authentication.OAuth2LogoutBinding) =
       requestLeave("Sign out of company?", "Sign out of company", alwaysConfirm = true) { qViewModel.requestCompanyLogout(binding) }

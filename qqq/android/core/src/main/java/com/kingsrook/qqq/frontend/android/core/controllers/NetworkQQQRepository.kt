@@ -31,8 +31,7 @@ import com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.Man
 import com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.ManageSessionResponse
 import com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.NativeLogout
 import com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.NativeLogoutRequest
-import com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.NativeLogoutResponse
-import com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.NativeLogoutData
+import com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.LogoutResponseV1
 import com.kingsrook.qqq.frontend.android.core.model.processes.ProcessStepResult
 import kotlinx.serialization.json.Json
 import okhttp3.Credentials
@@ -42,6 +41,7 @@ import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.ResponseBody
 import org.json.JSONObject
 import retrofit2.Retrofit
 import java.io.IOException
@@ -131,6 +131,8 @@ class NetworkQQQRepository(private var baseUrl: String, @Volatile var requestObs
                   }
                   response
                }
+               // After the caller's additional headers, so none of them can drop Core's anti-CSRF header on a mutation.
+               .addInterceptor(CsrfHeaderInterceptor())
                // Last, so a caller-supplied additional header can never override the request's own origin.
                .addInterceptor(SameOriginInterceptor())
                .build()
@@ -261,13 +263,15 @@ class NetworkQQQRepository(private var baseUrl: String, @Volatile var requestObs
    }
 
    /*******************************************************************************
-    ** Preserve the cookie until the server has received the revocation request.
+    ** Preserve the cookie until the server has received the revocation request. A 401 means the server no longer
+    ** holds the session, which is signed out; any other failure throws a [ServerLogoutException] so the caller can
+    ** show it (local credentials are dropped either way).
     *******************************************************************************/
    override suspend fun logout() {
       val server = baseUrl
       val session = sessionUUIDs[server]
       try {
-         if (!session.isNullOrBlank()) discardNativeSession(server, session)
+         if (!session.isNullOrBlank()) revokeSession(server, "Sign-out") { it.discardNativeSession("sessionUUID=$session", DeferredSessionCookie()) }
       } finally {
          if (session != null) sessionUUIDs.remove(server, session)
       }
@@ -275,34 +279,57 @@ class NetworkQQQRepository(private var baseUrl: String, @Volatile var requestObs
 
    /*******************************************************************************
     ** Capture the original origin/cookie; neither a response cookie nor a server switch can adopt a session.
+    ** Returns Core's `LogoutResponseV1` (null when there was no session, the server no longer held it, or the server
+    ** predates native provider logout and received only the ordinary logout).
     *******************************************************************************/
-   override suspend fun logoutWithProvider(postLogoutRedirectUri: String): NativeLogoutData? {
+   override suspend fun logoutWithProvider(postLogoutRedirectUri: String): LogoutResponseV1? {
       val server = baseUrl
       val session = sessionUUIDs[server] ?: return null
       try {
          val supported = supportsNativeSessionLogoutAt(server)
          if (!supported) {
-            discardNativeSession(server, session)
+            revokeSession(server, "Sign-out") { it.discardNativeSession("sessionUUID=$session", DeferredSessionCookie()) }
             return null
          }
-         return requireNotNull(qqqApiServiceMap[server]).logoutWithProvider(
-            "sessionUUID=$session",
-            NativeLogoutRequest(NativeLogout(postLogoutRedirectUri)), DeferredSessionCookie()
-         ).use { response ->
-            // Parse privately: serialization errors may include input fragments, so never propagate them.
-            val source = response.source()
-            source.request(65537)
-            if (source.buffer.size > 65536) return@use null
-            try {
-               retroJson.decodeFromString<NativeLogoutResponse>(source.readUtf8()).nativeLogoutData
-            } catch (exception: Exception) {
-               null
-            }
+         return revokeSession(server, "Company sign-out") {
+            it.logoutWithProvider("sessionUUID=$session", NativeLogoutRequest(NativeLogout(postLogoutRedirectUri)), DeferredSessionCookie())
          }
-      } catch (exception: UiApiException) {
-         throw java.io.IOException("Company sign-out request failed")
       } finally {
          sessionUUIDs.remove(server, session)
+      }
+   }
+
+   /*******************************************************************************
+    ** Send one `POST /qqq/v1/logout` to the captured server and read Core's `LogoutResponseV1` privately.
+    ** 401 is "already signed out" and yields null. Other error responses become a [ServerLogoutException] that names
+    ** only the HTTP status: the server's message is not repeated, because a logout body may carry provider material.
+    ** A 200 that names a status other than `LOGGED_OUT` is a failure too.
+    *******************************************************************************/
+   private suspend fun revokeSession(server: String, action: String, call: suspend (QQQApiService) -> ResponseBody): LogoutResponseV1? {
+      val service = qqqApiServiceMap[server] ?: return null
+      val body = try {
+         call(service)
+      } catch (exception: UiApiException) {
+         if (exception.httpStatus == 401) return null
+         throw ServerLogoutException(exception.httpStatus, "$action failed on the server (HTTP ${exception.httpStatus}).")
+      }
+      val response = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { body.use { readLogoutResponse(it) } }
+      if (response != null && !response.confirmsLoggedOut) throw ServerLogoutException(null, "$action was not confirmed by the server.")
+      return response
+   }
+
+   /*******************************************************************************
+    ** Bounded private parse: serialization errors may include input fragments, so never propagate them. An empty or
+    ** unparsable 200 body (older servers) is a plain success without provider material.
+    *******************************************************************************/
+   private fun readLogoutResponse(body: ResponseBody): LogoutResponseV1? {
+      val source = body.source()
+      source.request(65537)
+      if (source.buffer.size > 65536) return null
+      return try {
+         retroJson.decodeFromString<LogoutResponseV1>(source.readUtf8())
+      } catch (exception: Exception) {
+         null
       }
    }
 

@@ -22,6 +22,7 @@
 package com.kingsrook.qqq.frontend.android.mobileapp.ui.authentication
 
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -74,7 +75,10 @@ fun QAuth0Logout(qViewModel: QViewModel, modifier: Modifier = Modifier) {
       }
    }
    FullSizedAllCenteredColumn(modifier) {
-      Text(qViewModel.logoutMessage.ifBlank { "Signing out…" })
+      Text(
+         qViewModel.logoutMessage.ifBlank { "Signing out…" },
+         color = if (qViewModel.logoutWarning != null) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified
+      )
       Text(providerMessage)
       Button(onClick = { qViewModel.requestLogin() }, enabled = !qViewModel.logoutInProgress) { Text("Log back in") }
    }

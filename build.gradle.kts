@@ -20,6 +20,17 @@
  */
 
 // Top-level build file where you can add configuration options common to all sub-projects/modules.
+
+/*******************************************************************************
+ ** K22-CODE-KT-07 / K22-REPO-09: the plugin classpath resolved here (AGP, Kotlin, serialization, aboutlibraries) is
+ ** locked in buildscript-gradle.lockfile.
+ *******************************************************************************/
+buildscript {
+   configurations.classpath {
+      resolutionStrategy.activateDependencyLocking()
+   }
+}
+
 plugins {
    alias(libs.plugins.android.application) apply false
    alias(libs.plugins.kotlin.android) apply false
@@ -36,5 +47,20 @@ plugins {
 subprojects {
    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
       kotlinOptions.allWarningsAsErrors = true
+   }
+}
+
+
+/*******************************************************************************
+ ** K22-CODE-KT-07 / K22-REPO-09: every configuration of every project is locked (gradle.lockfile per project).
+ ** Default lock mode: a configuration that has lock state must resolve exactly to it; one that AGP resolves without
+ ** lock state (detached or internal tool configurations) still resolves normally. Locks are written only in a
+ ** dependency-update change, never by CI:
+ **    ./gradlew dependencies --write-locks
+ ** (plus the build tasks of that change, so every configuration it resolves has lock state). See docs/DEPENDENCY-DECISIONS.md.
+ *******************************************************************************/
+allprojects {
+   dependencyLocking {
+      lockAllConfigurations()
    }
 }

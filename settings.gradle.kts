@@ -32,6 +32,15 @@ pluginManagement {
       gradlePluginPortal()
    }
 }
+/*******************************************************************************
+ ** K22-CODE-KT-07: the settings plugin classpath is locked too (settings-gradle.lockfile).
+ *******************************************************************************/
+buildscript {
+   configurations.classpath {
+      resolutionStrategy.activateDependencyLocking()
+   }
+}
+
 dependencyResolutionManagement {
    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
    repositories {

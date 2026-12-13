@@ -119,4 +119,25 @@ class OAuth2LogoutAttemptTest {
          )
       )
    }
+
+   /*******************************************************************************
+    ** Without native material, company sign-out uses the discovered end_session_endpoint of the bound issuer only, and
+    ** a Core endSessionUrl must be browser-safe and name that same endpoint.
+    *******************************************************************************/
+   @Test
+   fun endSessionFallbackRequiresMatchingIssuerAndEndpoint() {
+      val issuer = login.issuer
+      assertEquals(endpoint, oauth2EndSessionFallbackEndpoint(null, binding, issuer, endpoint))
+      assertEquals(endpoint, oauth2EndSessionFallbackEndpoint("$endpoint?client_id=client&post_logout_redirect_uri=x", binding, issuer, endpoint))
+      assertEquals(endpoint, oauth2EndSessionFallbackEndpoint("https://IDENTITY.example:443/end-session/", binding, issuer, endpoint))
+      assertNull(oauth2EndSessionFallbackEndpoint(null, binding, "https://other.example", endpoint))
+      assertNull(oauth2EndSessionFallbackEndpoint(null, binding, null, endpoint))
+      assertNull(oauth2EndSessionFallbackEndpoint(null, binding, issuer, null))
+      assertNull(oauth2EndSessionFallbackEndpoint(null, binding, issuer, "http://identity.example/end-session"))
+      assertNull(oauth2EndSessionFallbackEndpoint(null, binding, issuer, "$endpoint?x=1"))
+      for (mismatch in listOf(
+         "https://other.example/end-session", "https://identity.example/other", "https://identity.example:8443/end-session",
+         "http://identity.example/end-session", "javascript:alert(1)", "https://user@identity.example/end-session"
+      )) assertNull(mismatch, oauth2EndSessionFallbackEndpoint(mismatch, binding, issuer, endpoint))
+   }
 }

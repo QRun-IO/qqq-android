@@ -65,3 +65,10 @@ class UiApiErrorInterceptor : Interceptor {
       return response
    }
 }
+
+/*******************************************************************************
+ ** `POST /qqq/v1/logout` did not end the server session (any error response other than 401, or a 200 without
+ ** `status: LOGGED_OUT`). The message names only the HTTP status, never response content. Callers still drop local
+ ** credentials, and must show this to the user rather than report a clean sign-out.
+ *******************************************************************************/
+class ServerLogoutException(val httpStatus: Int?, message: String) : IOException(message)

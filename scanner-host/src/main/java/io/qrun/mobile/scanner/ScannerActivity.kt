@@ -446,6 +446,8 @@ private fun DeviceGate(
       Text("Your administrator can edit this device’s name, short name and description in QQQ before approval.")
       Button(enabled = status != "CHECKING", onClick = { attempt++ }) { Text("Check approval") }
       if (enrollmentConflict) Button(onClick = { credentials.restartPendingEnrollment(); attempt++ }) { Text("Start new registration") }
-      Button(onClick = { viewModel.qNavigator.requestSignOut(providerSignOut) }) { Text("Sign out") }
+      Button(onClick = { viewModel.qNavigator.requestSignOut() }) { Text("Sign out") }
+      // Second tier: also ends the identity-provider session so another operator must sign in from scratch.
+      providerSignOut?.let { binding -> Button(onClick = { viewModel.qNavigator.requestCompanySignOut(binding) }) { Text("Sign out of company") } }
    }
 }

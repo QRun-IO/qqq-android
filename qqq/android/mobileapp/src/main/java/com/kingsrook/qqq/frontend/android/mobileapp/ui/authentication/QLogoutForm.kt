@@ -23,10 +23,12 @@ package com.kingsrook.qqq.frontend.android.mobileapp.ui.authentication
 
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.Auth0AuthenticationMetaData
@@ -64,7 +66,11 @@ fun QLogoutForm(qViewModel: QViewModel, authenticationMetaData: BaseAuthenticati
 
          FullSizedAllCenteredColumn()
          {
-            Text(qViewModel.logoutMessage.ifEmpty { "Signing out…" }, modifier = Modifier.padding(bottom = 16.dp))
+            // A backend sign-out failure is shown as an error, never hidden behind a plain "Signed out".
+            Text(
+               qViewModel.logoutMessage.ifEmpty { "Signing out…" }, modifier = Modifier.padding(bottom = 16.dp).testTag("logout.message"),
+               color = if (qViewModel.logoutWarning != null) MaterialTheme.colorScheme.error else Color.Unspecified
+            )
 
             Button(enabled = !qViewModel.logoutInProgress, onClick = { qViewModel.requestLogin() })
             {

@@ -30,3 +30,19 @@ Published POM comparison predicts Kotlin runtime 2.0.20 to 2.0.21, lifecycle run
 - Requalify the TC22 scanner flow on the resulting APK before delivery. Do not treat earlier APK evidence as validation of these new pins.
 
 The candidate now passes127 JVM tests, all34 selected TC22 shared native cases (including actual PNG/SVG/error rendering), the scanner overlay regression, package/lint gates and four-APK inspection. Actual packaged reports contain131 entries/nine complete texts and the expected stable Auth0/Coil versions with no new Google identity dependencies. Selected Kotlin stdlib is2.0.21 and reflect2.0.20; historical JDK7/8 compatibility wrappers remain1.9.0. These observed selections are not a claim of a broader toolchain upgrade. See [exact package evidence and remaining gates](TRUSTED-SCANNER-ACCEPTANCE.md). No production release has been signed or published.
+
+## Dependency locking (K22-REPO-09, K22-CODE-KT-07)
+
+Every configuration of every project is locked (`allprojects { dependencyLocking { lockAllConfigurations() } }` in the root `build.gradle.kts`), and so are the root plugin classpath and the settings classpath (`buildscript { configurations.classpath { resolutionStrategy.activateDependencyLocking() } }` in `build.gradle.kts` and `settings.gradle.kts`). The lock files are committed: `buildscript-gradle.lockfile` and `settings-gradle.lockfile` at the root, and `gradle.lockfile` in each of `qqq/android/core`, `qqq/android/mobileapp`, `qqqsampleandroidmobileapp`, `scanner-host` and `scanner-security-probe`.
+
+The lock mode is Gradle's default: a configuration with lock state must resolve exactly to it, and a configuration AGP resolves without lock state (detached or internal tool configurations such as lint and aapt2) still resolves normally. The Kotlin IDE-only `*DependenciesMetadata` configurations report some project dependencies as `FAILED` in the `dependencies` report; builds never resolve them.
+
+CI never writes locks. To change a dependency, in a dependency-update change only, with Java21 and Android SDK35:
+
+```text
+./gradlew dependencies :qqq:android:core:dependencies :qqq:android:mobileapp:dependencies :qqqsampleandroidmobileapp:dependencies :scanner-host:dependencies :scanner-security-probe:dependencies --write-locks
+./gradlew :qqq:android:core:testDebugUnitTest :qqq:android:mobileapp:testDebugUnitTest :scanner-host:testDebugUnitTest :scanner-host:lintDebug :scanner-host:assembleDebug
+```
+
+The root `dependencies` task covers only the root project, so each project is named. The second command must pass without `--write-locks`; a version that differs from its lock fails resolution with "dependency was locked to version".
+

@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -56,16 +57,24 @@ fun QOAuth2Logout(model: QViewModel, binding: OAuth2LogoutBinding) {
             return@LaunchedEffect
          }
          val configuration = discover(binding.login)
-         check(
-            validOAuth2LogoutData(
-               material, binding, configuration.discoveryDoc?.issuer?.toString(),
-               configuration.endSessionEndpoint?.toString()
-            )
-         )
-         // The hint crosses AppAuth Intent/saved-activity and browser URL boundaries; never log this request.
-         val request = EndSessionRequest.Builder(configuration).setIdTokenHint(material.idTokenHint)
-            .setPostLogoutRedirectUri(Uri.parse(binding.postLogoutRedirectUri)).build()
-         if (model.beginCompanyLogoutBrowser(generation, binding, material.endSessionEndpoint, requireNotNull(request.state)))
+         val discoveryIssuer = configuration.discoveryDoc?.issuer?.toString()
+         val discoveryEndpoint = configuration.endSessionEndpoint?.toString()
+         val hint = material.nativeLogoutData
+         val endpoint: String
+         val request: EndSessionRequest
+         if (hint != null) {
+            check(validOAuth2LogoutData(hint, binding, discoveryIssuer, discoveryEndpoint))
+            endpoint = hint.endSessionEndpoint
+            // The hint crosses AppAuth Intent/saved-activity and browser URL boundaries; never log this request.
+            request = EndSessionRequest.Builder(configuration).setIdTokenHint(hint.idTokenHint)
+               .setPostLogoutRedirectUri(Uri.parse(binding.postLogoutRedirectUri)).build()
+         } else {
+            // No retained hint: fall back to the discovered end_session_endpoint; client_id identifies the client.
+            endpoint = checkNotNull(oauth2EndSessionFallbackEndpoint(material.endSessionUrl, binding, discoveryIssuer, discoveryEndpoint))
+            request = EndSessionRequest.Builder(configuration).setPostLogoutRedirectUri(Uri.parse(binding.postLogoutRedirectUri))
+               .setAdditionalParameters(mapOf("client_id" to binding.login.clientId)).build()
+         }
+         if (model.beginCompanyLogoutBrowser(generation, binding, endpoint, requireNotNull(request.state)))
             launcher.launch(service.getEndSessionRequestIntent(request))
       } catch (exception: CancellationException) {
          // A cancelled preparation is deliberately not replayed after recreation or server changes.
@@ -77,7 +86,10 @@ fun QOAuth2Logout(model: QViewModel, binding: OAuth2LogoutBinding) {
    }
    Column()
    {
-      Text(model.logoutMessage.ifEmpty { "Signing out…" }, Modifier.testTag("oauth2.logoutMessage"))
+      Text(
+         model.logoutMessage.ifEmpty { "Signing out…" }, Modifier.testTag("oauth2.logoutMessage"),
+         color = if (model.logoutWarning != null) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified
+      )
       if (model.companyLogoutPhase == OAuth2LogoutPhase.BROWSER)
          Button(onClick = { model.finishCompanyLogout(generation, binding) }) { Text("Cancel company sign-out") }
       Button(

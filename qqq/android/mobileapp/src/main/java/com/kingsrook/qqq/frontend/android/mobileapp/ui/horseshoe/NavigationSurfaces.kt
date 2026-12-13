@@ -35,11 +35,8 @@ val LocalOpenDiagnostics = compositionLocalOf<(() -> Unit)?> { null }
 val LocalBusinessNavigationEnabled = compositionLocalOf { true }
 
 /*******************************************************************************
- ** Expose account actions; sign-out also ends the provider session where the host and server support it.
- *******************************************************************************/
-/*******************************************************************************
- ** Sign-out ends the identity-provider session too whenever the host enables it and the server supports it;
- ** otherwise a session left in the browser silently signs the next sign-in back in. Null means local-only sign-out.
+ ** The company sign-out / switch-account tier is offered only when the host enables it and the server supports it.
+ ** Null means only the app sign-out tier is available.
  *******************************************************************************/
 fun providerSignOutBinding(binding: OAuth2LogoutBinding?, serverSupportsProviderLogout: Boolean): OAuth2LogoutBinding? =
    if (serverSupportsProviderLogout) binding else null
@@ -67,6 +64,10 @@ fun rememberProviderSignOutBinding(model: QViewModel): OAuth2LogoutBinding? {
    return providerSignOutBinding(companyLogout, supportsCompanyLogout)
 }
 
+/*******************************************************************************
+ ** Two-tier sign-out: "Sign out" ends this app's QQQ session only; "Sign out of company" (switch account) also ends
+ ** the identity-provider session in the browser so the next person must sign in from scratch.
+ *******************************************************************************/
 @Composable
 internal fun AccountDialog(model: QViewModel, dismiss: () -> Unit) {
    val providerSignOut = rememberProviderSignOutBinding(model)
@@ -77,8 +78,15 @@ internal fun AccountDialog(model: QViewModel, dismiss: () -> Unit) {
             Text(if (model.isAuthenticated) "Current User:  ${model.sessionUserFullName}" else "Not currently logged in")
             TextButton(enabled = model.isAuthenticated && !model.isLogoutRequested, onClick = {
                dismiss()
-               model.qNavigator.requestSignOut(providerSignOut)
-            }) { Text("Sign out") }
+               model.qNavigator.requestSignOut()
+            }, modifier = Modifier.testTag("accountDialog.signOut")) { Text("Sign out") }
+            if (providerSignOut != null) {
+               TextButton(enabled = model.isAuthenticated && !model.isLogoutRequested, onClick = {
+                  dismiss()
+                  model.qNavigator.requestCompanySignOut(providerSignOut)
+               }, modifier = Modifier.testTag("accountDialog.companySignOut")) { Text("Sign out of company") }
+               Text("Switching account? Sign out of company so the next person must sign in again.")
+            }
          }
       }, confirmButton = { TextButton(onClick = dismiss) { Text("Close") } })
 }

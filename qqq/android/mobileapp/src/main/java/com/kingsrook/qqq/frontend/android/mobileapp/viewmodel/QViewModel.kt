@@ -36,6 +36,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavHostController
 import com.kingsrook.qqq.frontend.android.core.controllers.QQQRepository
+import com.kingsrook.qqq.frontend.android.core.controllers.ServerLogoutException
+import com.kingsrook.qqq.frontend.android.core.controllers.UiApiException
 import com.kingsrook.qqq.frontend.android.core.model.Environment
 import com.kingsrook.qqq.frontend.android.core.model.metadata.QInstance
 import com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.BaseAuthenticationMetaData
@@ -52,7 +54,7 @@ import com.kingsrook.qqq.frontend.android.mobileapp.ui.authentication.OAuth2Logi
 import com.kingsrook.qqq.frontend.android.mobileapp.ui.authentication.OAuth2LogoutAttempt
 import com.kingsrook.qqq.frontend.android.mobileapp.ui.authentication.OAuth2LogoutBinding
 import com.kingsrook.qqq.frontend.android.mobileapp.ui.authentication.OAuth2LogoutPhase
-import com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.NativeLogoutData
+import com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.LogoutResponseV1
 import com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.OAuth2AuthenticationMetaData
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -92,6 +94,13 @@ open class QViewModel(
       private set
 
    var logoutMessage: String by mutableStateOf("")
+      private set
+
+   /*******************************************************************************
+    ** Why the server did not confirm the last sign-out, or null when it did (or none ran). Local credentials, cookies
+    ** and screens are cleared either way; this only keeps a backend failure from looking like a clean sign-out.
+    *******************************************************************************/
+   var logoutWarning: String? by mutableStateOf(null)
       private set
 
    var sessionUUID: String by mutableStateOf("")
@@ -310,7 +319,10 @@ open class QViewModel(
    private fun clearAll(preserveLogoutScreen: Boolean = false) {
       cancelAuthentication()
       cancelOAuth2Login()
-      if (!preserveLogoutScreen) cancelCompanyLogout()
+      if (!preserveLogoutScreen) {
+         cancelCompanyLogout()
+         logoutWarning = null
+      }
       ////////////////////////////////////////////
       // reset all the things to initial values //
       ////////////////////////////////////////////
@@ -618,7 +630,9 @@ open class QViewModel(
          val capturedAuthLoadState = authenticationMetaDataLoadState
          activeProcessViewModel?.reset()
          logoutMessage = "Signing out…"
+         logoutWarning = null
          var serverConfirmed = false
+         var serverProblem: String? = null
          try {
             settingsMutex.withLock { settingsRepository.setSessionUUID(""); settingsRepository.setSessionUserFullName("") }
             if (providerLogout == null) endHostSession()
@@ -627,12 +641,16 @@ open class QViewModel(
                   if (providerLogout == null) qqqRepository.logout() else providerLogout()
                   true
                } ?: false
+               if (!serverConfirmed) serverProblem = "The server did not answer in time."
             } finally {
                if (providerLogout != null) endHostSession()
             }
          } catch (exception: kotlinx.coroutines.CancellationException) {
             throw exception
-         } catch (exception: Exception) { /* Local sign-out still completes when the network is unavailable. */
+         } catch (exception: Exception) {
+            // Local sign-out still completes; the failure is reported, never swallowed.
+            serverProblem = describeServerLogoutFailure(exception)
+            if (serverProblem == null) serverConfirmed = true
          } finally {
             val current = logoutGeneration == authenticationGeneration && logoutServer == environment.baseUrl
             if (current) {
@@ -648,8 +666,9 @@ open class QViewModel(
             }
             logoutInProgress = false
             lastLogoutServerConfirmed = current && serverConfirmed
-            logoutMessage = if (serverConfirmed) "Signed out."
-            else "Signed out on this device. Server sign-out could not be confirmed."
+            logoutWarning = if (serverConfirmed) null else "Server sign-out could not be confirmed. " +
+               (serverProblem ?: "The server did not confirm it.") + " Your server session may stay active until it expires."
+            logoutMessage = if (serverConfirmed) "Signed out." else "Signed out on this device. $logoutWarning"
             if (companyLogoutPhase == OAuth2LogoutPhase.FINISHED)
                logoutMessage += " Company sign-out did not complete. Your organization may still be signed in in the browser."
          }
@@ -657,7 +676,19 @@ open class QViewModel(
    }
 
    /*******************************************************************************
-    ** Invoked only by an explicit host opt-in; ordinary requestLogout remains local-only.
+    ** User-facing reason a server sign-out failed, or null when the failure means the server no longer holds the
+    ** session (401), which is a completed sign-out.
+    *******************************************************************************/
+   private fun describeServerLogoutFailure(exception: Exception): String? = when (exception) {
+      is ServerLogoutException -> exception.message ?: "The server reported an error."
+      is UiApiException -> if (exception.httpStatus == 401) null else "The server reported an error (HTTP ${exception.httpStatus})."
+      is java.io.IOException -> "The server could not be reached."
+      else -> "Sign-out could not be completed on the server."
+   }
+
+   /*******************************************************************************
+    ** Second tier ("Sign out of company" / switch account): invoked only by an explicit host opt-in; ordinary
+    ** requestLogout (app sign-out) never ends the identity-provider session.
     *******************************************************************************/
    fun requestCompanyLogout(binding: OAuth2LogoutBinding) {
       if (!isAuthenticated || logoutInProgress || binding.login.server != environment.baseUrl) return
@@ -688,12 +719,15 @@ open class QViewModel(
    /*******************************************************************************
     ** Local invalidation finishes before the browser sees the optional transient hint: the provider logout
     ** request runs inside performLogout, whose completion clears local state before this returns.
+    ** Returns Core's `LogoutResponseV1` only when the server confirmed sign-out; an empty response (no
+    ** `nativeLogoutData`, no `endSessionUrl`) means "confirmed, use OIDC discovery for the end-session step".
+    ** Null means the server did not confirm, so no provider browser step may start.
     *******************************************************************************/
-   suspend fun logOutWithProvider(generation: Long, binding: OAuth2LogoutBinding): NativeLogoutData? {
+   suspend fun logOutWithProvider(generation: Long, binding: OAuth2LogoutBinding): LogoutResponseV1? {
       if (!isCurrentCompanyLogout(generation, binding) || companyLogoutPhase != OAuth2LogoutPhase.PREPARING) return null
-      var material: NativeLogoutData? = null
+      var material: LogoutResponseV1? = null
       try {
-         performLogout { material = qqqRepository.logoutWithProvider(binding.postLogoutRedirectUri) }.join()
+         performLogout { material = qqqRepository.logoutWithProvider(binding.postLogoutRedirectUri) ?: LogoutResponseV1() }.join()
          return material.takeIf {
             isCurrentCompanyLogout(generation, binding) && companyLogoutPhase == OAuth2LogoutPhase.PREPARING &&
                lastLogoutServerConfirmed && !isAuthenticated && !logoutInProgress

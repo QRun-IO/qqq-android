@@ -39,7 +39,7 @@ class NativeLogoutRepositoryTest {
          repository.setEnvironment(Environment("test", origin))
          repository.setSessionUUID("synthetic-session")
          val result = repository.logoutWithProvider(callback)
-         assertEquals("synthetic.logout.hint.canary", result?.idTokenHint)
+         assertEquals("synthetic.logout.hint.canary", result?.nativeLogoutData?.idTokenHint)
          assertFalse(result.toString().contains("canary"))
          assertFalse(Json.decodeFromString<NativeLogoutResponse>(response).toString().contains("canary"))
          assertFalse(events.toString().contains("canary"))
