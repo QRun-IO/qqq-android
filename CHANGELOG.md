@@ -6,7 +6,11 @@
 - A server sign-out failure is no longer shown as a clean sign-out. The device is still fully signed out, but the screen says "Server sign-out could not be confirmed" in the error color with the HTTP status, and `QViewModel.logoutWarning` is set. 401 (session already gone) counts as signed out; a 200 must say `status: LOGGED_OUT` when it names a status.
 - The client reads Core's `LogoutResponseV1` (`status`, `endSessionUrl`, `nativeLogoutData`). When company sign-out returns no `nativeLogoutData`, the browser step falls back to the provider's discovered `end_session_endpoint`; a returned `endSessionUrl` must be https (or loopback http) and match it.
 - Every `POST`/`PUT`/`PATCH`/`DELETE` to the QQQ server sends `X-QQQ-CSRF: 1` for Core's CSRF guard.
-- Gradle dependency locking is on for every configuration of every project, the plugin classpath and settings; the lock files are committed (K22-REPO-09). Update them with `./gradlew dependencies <each project>:dependencies --write-locks` in a dependency-update change only.
+- Gradle dependency locking is on for every configuration of every project, the plugin classpath and settings, in strict mode: a locked configuration without lock state fails the build. The Maven publishing plugin now resolves on the locked root plugin classpath. The lock files are committed (K22-REPO-09); see `docs/DEPENDENCY-DECISIONS.md` for the update command, used in a dependency-update change only.
+- A response that arrives after sign-out, or after another operator signs in, can no longer bring back or overwrite a session cookie: a `Set-Cookie: sessionUUID` is accepted only while the session lifetime and credential its request was sent with are still current.
+- The stored operator session and display name are encrypted at rest with AES-256-GCM under a non-exportable Android Keystore key. Plaintext values from earlier versions are migrated on first read and removed; sign-out removes session and name in one write and leaves device enrollment untouched.
+- Logout confirmation is strict: only `status: LOGGED_OUT`, HTTP 401, or an empty 200/204 from a server before UI API 1.14.0 count as signed out. Any other status, any other 2xx, and a malformed or oversized body are reported as unconfirmed, and provider logout material is never returned from them.
+- Legacy Auth0 servers follow the same two tiers: ordinary **Sign out** never opens the Auth0 logout page; **Sign out of company** (host opt-in) opens it only after the QQQ server confirmed sign-out.
 
 ## 1.0.4 (versionCode 6)
 

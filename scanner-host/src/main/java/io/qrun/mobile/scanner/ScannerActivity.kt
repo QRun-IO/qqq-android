@@ -64,6 +64,7 @@ import com.kingsrook.qqq.frontend.android.mobileapp.ui.LocalAuthenticatedContent
 import com.kingsrook.qqq.frontend.android.mobileapp.ui.LocalCustomWidgetRenderer
 import com.kingsrook.qqq.frontend.android.mobileapp.ui.horseshoe.LocalDeviceSettings
 import com.kingsrook.qqq.frontend.android.mobileapp.ui.horseshoe.LocalBusinessNavigationEnabled
+import com.kingsrook.qqq.frontend.android.mobileapp.data.androidKeystoreCredentialCipher
 import com.kingsrook.qqq.frontend.android.mobileapp.viewmodel.QViewModel
 import com.kingsrook.qqq.frontend.android.mobileapp.viewmodel.LoadState
 import java.io.File
@@ -234,7 +235,9 @@ class ScannerActivity : ComponentActivity() {
                   if (requestedServer == server) credentials.headers() else emptyMap()
                }
                @Suppress("UNCHECKED_CAST")
-               return QViewModel(repository, dataStore).apply { supportedCustomWidgetTypes = setOf("SCANNER", "RECORD_FILES_CAPTURE") } as T
+               // Operator session and identity are sealed under the Android Keystore operator key; device enrollment
+               // stays in DeviceCredentials under its own key and file, so operator sign-out never touches it.
+               return QViewModel(repository, dataStore, androidKeystoreCredentialCipher()).apply { supportedCustomWidgetTypes = setOf("SCANNER", "RECORD_FILES_CAPTURE") } as T
             }
          }
       }

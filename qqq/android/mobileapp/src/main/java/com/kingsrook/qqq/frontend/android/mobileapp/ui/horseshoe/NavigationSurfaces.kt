@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.kingsrook.qqq.frontend.android.mobileapp.viewmodel.LoadState
 import com.kingsrook.qqq.frontend.android.mobileapp.viewmodel.QViewModel
+import com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.Auth0AuthenticationMetaData
 import com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.OAuth2AuthenticationMetaData
 import com.kingsrook.qqq.frontend.android.mobileapp.ui.authentication.LocalCompanySignOutEnabled
 import com.kingsrook.qqq.frontend.android.mobileapp.ui.authentication.OAuth2LogoutBinding
@@ -65,12 +66,21 @@ fun rememberProviderSignOutBinding(model: QViewModel): OAuth2LogoutBinding? {
 }
 
 /*******************************************************************************
+ ** Legacy Auth0 servers offer the company tier under the same explicit host opt-in as OAuth2 (B-9).
+ *******************************************************************************/
+fun auth0CompanySignOutAvailable(hostEnabled: Boolean, authenticationMetaData: Any?): Boolean =
+   hostEnabled && authenticationMetaData is Auth0AuthenticationMetaData
+
+/*******************************************************************************
  ** Two-tier sign-out: "Sign out" ends this app's QQQ session only; "Sign out of company" (switch account) also ends
  ** the identity-provider session in the browser so the next person must sign in from scratch.
  *******************************************************************************/
 @Composable
 internal fun AccountDialog(model: QViewModel, dismiss: () -> Unit) {
    val providerSignOut = rememberProviderSignOutBinding(model)
+   val auth0CompanySignOut = auth0CompanySignOutAvailable(
+      LocalCompanySignOutEnabled.current, (model.authenticationMetaDataLoadState as? LoadState.Success)?.value
+   )
    AlertDialog(
       onDismissRequest = dismiss, title = { Text("Account", Modifier.testTag("accountDialog.title")) },
       text = {
@@ -80,10 +90,11 @@ internal fun AccountDialog(model: QViewModel, dismiss: () -> Unit) {
                dismiss()
                model.qNavigator.requestSignOut()
             }, modifier = Modifier.testTag("accountDialog.signOut")) { Text("Sign out") }
-            if (providerSignOut != null) {
+            if (providerSignOut != null || auth0CompanySignOut) {
                TextButton(enabled = model.isAuthenticated && !model.isLogoutRequested, onClick = {
                   dismiss()
-                  model.qNavigator.requestCompanySignOut(providerSignOut)
+                  if (providerSignOut != null) model.qNavigator.requestCompanySignOut(providerSignOut)
+                  else model.qNavigator.requestAuth0CompanySignOut()
                }, modifier = Modifier.testTag("accountDialog.companySignOut")) { Text("Sign out of company") }
                Text("Switching account? Sign out of company so the next person must sign in again.")
             }

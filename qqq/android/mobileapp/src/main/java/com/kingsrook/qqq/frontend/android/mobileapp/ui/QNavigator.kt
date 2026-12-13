@@ -143,6 +143,13 @@ class QNavigator(initialController: NavHostController?, val qViewModel: QViewMod
    fun requestCompanySignOut(binding: com.kingsrook.qqq.frontend.android.mobileapp.ui.authentication.OAuth2LogoutBinding) =
       requestLeave("Sign out of company?", "Sign out of company", alwaysConfirm = true) { qViewModel.requestCompanyLogout(binding) }
 
+   /*******************************************************************************
+    ** Tier 2 on a legacy Auth0 server: the same explicit, guarded selection; the provider logout opens only after
+    ** Core confirms the server sign-out.
+    *******************************************************************************/
+   fun requestAuth0CompanySignOut() =
+      requestLeave("Sign out of company?", "Sign out of company", alwaysConfirm = true) { qViewModel.requestAuth0CompanyLogout() }
+
    private val destinationListener = NavController.OnDestinationChangedListener { controller, _, _ -> reconcile(controller) }
    var navController: NavHostController? = null
       set(value) {

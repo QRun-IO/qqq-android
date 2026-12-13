@@ -33,11 +33,17 @@ pluginManagement {
    }
 }
 /*******************************************************************************
- ** K22-CODE-KT-07: the settings plugin classpath is locked too (settings-gradle.lockfile).
+ ** K22-CODE-KT-07: the settings plugin classpath is locked too (settings-gradle.lockfile), in strict mode (B-12).
+ ** It has no dependencies (settings applies no plugins). Gradle 8.7 does not write lock state for that empty
+ ** classpath, so the lockfile records it explicitly as `empty=classpath`; --write-locks preserves the entry, and adding
+ ** a settings plugin without updating the lock fails the build.
  *******************************************************************************/
 buildscript {
    configurations.classpath {
       resolutionStrategy.activateDependencyLocking()
+   }
+   dependencyLocking {
+      lockMode.set(org.gradle.api.artifacts.dsl.LockMode.STRICT)
    }
 }
 

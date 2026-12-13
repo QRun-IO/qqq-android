@@ -100,7 +100,7 @@ interface QQQApiService {
       @Header("Cookie") cookie: String,
       @Body body: com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.NativeLogoutRequest,
       @retrofit2.http.Tag cookiePolicy: DeferredSessionCookie
-   ): ResponseBody
+   ): retrofit2.Response<ResponseBody>
 
    /*******************************************************************************
     ** Revoke a captured abandoned session without installing its cookie in the active repository.
@@ -109,7 +109,7 @@ interface QQQApiService {
    suspend fun discardNativeSession(
       @Header("Cookie") cookie: String,
       @retrofit2.http.Tag cookiePolicy: DeferredSessionCookie
-   ): ResponseBody
+   ): retrofit2.Response<ResponseBody>
 
    ///////////////////
    // qqq meta data //

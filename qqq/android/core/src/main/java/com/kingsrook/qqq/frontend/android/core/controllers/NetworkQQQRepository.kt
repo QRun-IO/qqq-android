@@ -49,6 +49,7 @@ import java.io.InterruptedIOException
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /*******************************************************************************
  ** Ceiling for loading the server's metadata (GET /qqq/v1/metaData). That response is large (about 1.7 MB for a
@@ -58,11 +59,29 @@ import java.util.concurrent.TimeUnit
  *******************************************************************************/
 const val METADATA_LOAD_TIMEOUT_SECONDS = 60L
 
+/*******************************************************************************
+ ** Largest logout response body read privately; anything larger is an unconfirmed sign-out, never parsed.
+ *******************************************************************************/
+internal const val LOGOUT_RESPONSE_MAX_BYTES = 65536L
+
+/*******************************************************************************
+ ** First UI API minor whose logout always names `status` (Core `LogoutResponseV1`); older servers may omit it.
+ *******************************************************************************/
+internal const val LOGOUT_STATUS_REQUIRED_MINOR = 14
+
+/*******************************************************************************
+ ** One server's active session lifetime. Every adoption, replacement or sign-out starts a new [generation]; a
+ ** response may refresh [credential] only while both still equal what its request was dispatched with.
+ ** Secret-bearing: deliberately not a data class, so it has no generated toString.
+ *******************************************************************************/
+internal class ActiveSession(val generation: Long, val credential: String?)
+
 
 /*******************************************************************************
  *******************************************************************************/
 class NetworkQQQRepository(private var baseUrl: String, @Volatile var requestObserver: (RequestOutcome) -> Unit = {}, private val compatibility: UiApiCompatibility? = null, private val metaDataTimeoutMillis: Long = METADATA_LOAD_TIMEOUT_SECONDS * 1000, private val additionalHeaders: (String) -> Map<String, String> = { emptyMap() }) : QQQRepository {
-   private val sessionUUIDs = ConcurrentHashMap<String, String>()
+   private val sessions = ConcurrentHashMap<String, ActiveSession>()
+   private val sessionGenerations = AtomicLong()
    private val retroJson = Json { ignoreUnknownKeys = true }
    private val compatibilityByServer = ConcurrentHashMap<String, UiApiCompatibility>()
 
@@ -117,15 +136,17 @@ class NetworkQQQRepository(private var baseUrl: String, @Volatile var requestObs
                .addInterceptor { chain ->
                   val request = chain.request().newBuilder()
                   val deferredSession = chain.request().tag(DeferredSessionCookie::class.java) != null
-                  if (!deferredSession) sessionUUIDs[baseUrl]?.takeIf { it.isNotBlank() }?.let { request.header("Cookie", "sessionUUID=$it") }
+                  // Capture the session lifetime and credential this request is dispatched with (B-4).
+                  val dispatched = if (deferredSession) null else sessions[baseUrl]
+                  dispatched?.credential?.let { request.header("Cookie", "sessionUUID=$it") }
                   additionalHeaders(baseUrl).forEach { (name, value) -> request.header(name, value) }
                   request.header("X-QQQ-Client", ANDROID_CLIENT)
                   request.header("X-QQQ-UserTimezone", TimeZone.getDefault().toZoneId().toString())
                   val response = chain.proceed(request.build())
                   response.headers("Set-Cookie").forEach { header ->
                      Cookie.parse(response.request.url, header)?.let { cookie ->
-                        if (!deferredSession && cookie.name == "sessionUUID" && cookie.matches(response.request.url)) {
-                           sessionUUIDs[baseUrl] = cookie.value
+                        if (dispatched != null && cookie.name == "sessionUUID" && cookie.matches(response.request.url)) {
+                           refreshDispatchedSession(baseUrl, dispatched, cookie.value)
                         }
                      }
                   }
@@ -142,8 +163,37 @@ class NetworkQQQRepository(private var baseUrl: String, @Volatile var requestObs
    /*******************************************************************************
     *******************************************************************************/
    override fun setSessionUUID(sessionUUID: String) {
-      sessionUUIDs[baseUrl] = sessionUUID
+      sessions[baseUrl] = ActiveSession(sessionGenerations.incrementAndGet(), sessionUUID.takeIf { it.isNotBlank() })
    }
+
+   /*******************************************************************************
+    ** Accept a response `Set-Cookie: sessionUUID` only while the server's session generation AND credential still
+    ** equal the ones its request was dispatched with. A late response that was sent before a sign-out, a sign-in of
+    ** another operator, or a cookie rotation can therefore never repopulate or overwrite the current session. A
+    ** request sent without a session never establishes one: only an accepted sign-in calls [setSessionUUID].
+    *******************************************************************************/
+   private fun refreshDispatchedSession(server: String, dispatched: ActiveSession, value: String) {
+      if (dispatched.credential == null) return
+      sessions.computeIfPresent(server) { _, current ->
+         if (current.generation == dispatched.generation && current.credential == dispatched.credential)
+            ActiveSession(current.generation, value.takeIf { it.isNotBlank() })
+         else current
+      }
+   }
+
+   /*******************************************************************************
+    ** End the server's session lifetime if it still holds [session]; a newer session is left untouched.
+    *******************************************************************************/
+   private fun endSession(server: String, session: String) {
+      sessions.computeIfPresent(server) { _, current ->
+         if (current.credential == session) ActiveSession(sessionGenerations.incrementAndGet(), null) else current
+      }
+   }
+
+   /*******************************************************************************
+    ** The credential currently active for [server], or null when signed out.
+    *******************************************************************************/
+   private fun activeCredential(server: String): String? = sessions[server]?.credential
 
    /*******************************************************************************
     ** Bounded, stably ordered read-only pages retain normal session/device guards.
@@ -251,7 +301,7 @@ class NetworkQQQRepository(private var baseUrl: String, @Volatile var requestObs
     *******************************************************************************/
    override suspend fun discardNativeSession(server: String, session: String) {
       val service = qqqApiServiceMap[server] ?: return
-      service.discardNativeSession("sessionUUID=$session", DeferredSessionCookie()).close()
+      service.discardNativeSession("sessionUUID=$session", DeferredSessionCookie()).body()?.close()
    }
 
    /*******************************************************************************
@@ -269,11 +319,11 @@ class NetworkQQQRepository(private var baseUrl: String, @Volatile var requestObs
     *******************************************************************************/
    override suspend fun logout() {
       val server = baseUrl
-      val session = sessionUUIDs[server]
+      val session = activeCredential(server) ?: return
       try {
-         if (!session.isNullOrBlank()) revokeSession(server, "Sign-out") { it.discardNativeSession("sessionUUID=$session", DeferredSessionCookie()) }
+         revokeSession(server, "Sign-out") { it.discardNativeSession("sessionUUID=$session", DeferredSessionCookie()) }
       } finally {
-         if (session != null) sessionUUIDs.remove(server, session)
+         endSession(server, session)
       }
    }
 
@@ -284,7 +334,7 @@ class NetworkQQQRepository(private var baseUrl: String, @Volatile var requestObs
     *******************************************************************************/
    override suspend fun logoutWithProvider(postLogoutRedirectUri: String): LogoutResponseV1? {
       val server = baseUrl
-      val session = sessionUUIDs[server] ?: return null
+      val session = activeCredential(server) ?: return null
       try {
          val supported = supportsNativeSessionLogoutAt(server)
          if (!supported) {
@@ -295,41 +345,66 @@ class NetworkQQQRepository(private var baseUrl: String, @Volatile var requestObs
             it.logoutWithProvider("sessionUUID=$session", NativeLogoutRequest(NativeLogout(postLogoutRedirectUri)), DeferredSessionCookie())
          }
       } finally {
-         sessionUUIDs.remove(server, session)
+         endSession(server, session)
       }
    }
 
    /*******************************************************************************
-    ** Send one `POST /qqq/v1/logout` to the captured server and read Core's `LogoutResponseV1` privately.
-    ** 401 is "already signed out" and yields null. Other error responses become a [ServerLogoutException] that names
-    ** only the HTTP status: the server's message is not repeated, because a logout body may carry provider material.
-    ** A 200 that names a status other than `LOGGED_OUT` is a failure too.
+    ** Send one `POST /qqq/v1/logout` to the captured server and read Core's `LogoutResponseV1` privately (B-7).
+    ** Confirmed: HTTP 401 (the server no longer holds the session; yields null), `status == "LOGGED_OUT"`, and the
+    ** explicitly supported legacy shapes of servers before UI API 1.14.0 (an empty 200/204, or a well-formed 200 body
+    ** that omits `status`). Unconfirmed, as a [ServerLogoutException]: any other HTTP status (including other 2xx
+    ** codes), any other explicit status, a
+    ** 1.14.0+ body without `status`, and a malformed or oversized nonempty body. An unconfirmed logout never returns
+    ** provider logout material, and the exception names only the HTTP status because a logout body may carry
+    ** provider material.
     *******************************************************************************/
-   private suspend fun revokeSession(server: String, action: String, call: suspend (QQQApiService) -> ResponseBody): LogoutResponseV1? {
+   private suspend fun revokeSession(server: String, action: String, call: suspend (QQQApiService) -> retrofit2.Response<ResponseBody>): LogoutResponseV1? {
       val service = qqqApiServiceMap[server] ?: return null
-      val body = try {
+      val response = try {
          call(service)
       } catch (exception: UiApiException) {
          if (exception.httpStatus == 401) return null
          throw ServerLogoutException(exception.httpStatus, "$action failed on the server (HTTP ${exception.httpStatus}).")
       }
-      val response = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { body.use { readLogoutResponse(it) } }
-      if (response != null && !response.confirmsLoggedOut) throw ServerLogoutException(null, "$action was not confirmed by the server.")
-      return response
+      val body = response.body()
+      if (response.code() != 200 && response.code() != 204) {
+         body?.close()
+         throw ServerLogoutException(response.code(), "$action was not confirmed by the server (HTTP ${response.code()}).")
+      }
+      val reply = if (body == null) LogoutReply.Empty
+      else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { body.use { readLogoutResponse(it) } }
+      val statusRequired = compatibilityByServer[server]?.verifiedVersion()?.let { requiresLogoutStatus(it) } ?: true
+      return when (reply) {
+         LogoutReply.Empty -> if (statusRequired) throw ServerLogoutException(null, "$action was not confirmed by the server.") else null
+         LogoutReply.Invalid -> throw ServerLogoutException(null, "$action was not confirmed by the server.")
+         is LogoutReply.Parsed -> reply.response.takeIf { confirmsLogout(it, statusRequired) }
+            ?: throw ServerLogoutException(null, "$action was not confirmed by the server.")
+      }
    }
 
    /*******************************************************************************
-    ** Bounded private parse: serialization errors may include input fragments, so never propagate them. An empty or
-    ** unparsable 200 body (older servers) is a plain success without provider material.
+    ** Bounded private parse: serialization errors may include input fragments, so they are never propagated. Only a
+    ** body that is empty (or whitespace) is [LogoutReply.Empty]; an oversized, non-object, non-UTF-8 or unparsable
+    ** body is [LogoutReply.Invalid] and its content is discarded.
     *******************************************************************************/
-   private fun readLogoutResponse(body: ResponseBody): LogoutResponseV1? {
+   private fun readLogoutResponse(body: ResponseBody): LogoutReply {
       val source = body.source()
-      source.request(65537)
-      if (source.buffer.size > 65536) return null
+      source.request(LOGOUT_RESPONSE_MAX_BYTES + 1)
+      if (source.buffer.size > LOGOUT_RESPONSE_MAX_BYTES) return LogoutReply.Invalid
+      val bytes = source.buffer.readByteArray()
+      val text = try {
+         Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+      } catch (exception: java.nio.charset.CharacterCodingException) {
+         return LogoutReply.Invalid
+      }
+      if (text.isBlank()) return LogoutReply.Empty
       return try {
-         retroJson.decodeFromString<LogoutResponseV1>(source.readUtf8())
+         val element = retroJson.parseToJsonElement(text)
+         if (element !is kotlinx.serialization.json.JsonObject) return LogoutReply.Invalid
+         LogoutReply.Parsed(retroJson.decodeFromJsonElement(LogoutResponseV1.serializer(), element))
       } catch (exception: Exception) {
-         null
+         LogoutReply.Invalid
       }
    }
 
@@ -456,6 +531,25 @@ class NetworkQQQRepository(private var baseUrl: String, @Volatile var requestObs
 
 
    /*******************************************************************************
+    ** Strict logout confirmation, shared by every logout path.
+    *******************************************************************************/
+   internal companion object {
+      /*******************************************************************************
+       ** Servers that advertise UI API 1.14.0 or later always name `status`; an unknown version is held to that rule.
+       *******************************************************************************/
+      fun requiresLogoutStatus(version: UiApiVersion): Boolean {
+         val parts = Regex("(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)").matchEntire(version.apiVersion)?.groupValues ?: return true
+         return parts[1] != "1" || (parts[2].toIntOrNull() ?: return true) >= LOGOUT_STATUS_REQUIRED_MINOR
+      }
+
+      /*******************************************************************************
+       ** Only `LOGGED_OUT` confirms; an omitted status confirms only for a pre-1.14.0 server.
+       *******************************************************************************/
+      fun confirmsLogout(response: LogoutResponseV1, statusRequired: Boolean): Boolean =
+         response.status == LogoutResponseV1.STATUS_LOGGED_OUT || (!statusRequired && response.status == null)
+   }
+
+   /*******************************************************************************
     *******************************************************************************/
    override fun getURI(path: String): String {
       val uri = java.net.URI(baseUrl).resolve(path)
@@ -465,4 +559,13 @@ class NetworkQQQRepository(private var baseUrl: String, @Volatile var requestObs
 
    /*******************************************************************************
     *******************************************************************************/
+}
+
+/*******************************************************************************
+ ** Private classification of a logout body; [Parsed] holds secret-bearing material and has no data-class toString.
+ *******************************************************************************/
+internal sealed class LogoutReply {
+   object Empty : LogoutReply()
+   object Invalid : LogoutReply()
+   class Parsed(val response: LogoutResponseV1) : LogoutReply()
 }

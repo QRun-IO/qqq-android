@@ -46,7 +46,10 @@ import com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.Man
 import com.kingsrook.qqq.frontend.android.core.utils.firstN
 import com.kingsrook.qqq.frontend.android.mobileapp.QMobileApplication
 import com.kingsrook.qqq.frontend.android.mobileapp.container.QAppContainer
+import com.kingsrook.qqq.frontend.android.mobileapp.data.CredentialCipher
+import com.kingsrook.qqq.frontend.android.mobileapp.data.CredentialStorageException
 import com.kingsrook.qqq.frontend.android.mobileapp.data.SettingsRepository
+import com.kingsrook.qqq.frontend.android.mobileapp.data.androidKeystoreCredentialCipher
 import com.kingsrook.qqq.frontend.android.mobileapp.ui.QNavigator
 import com.kingsrook.qqq.frontend.android.mobileapp.ui.authentication.OAuth2LoginAttempt
 import com.kingsrook.qqq.frontend.android.mobileapp.ui.authentication.OAuth2LoginBinding
@@ -55,6 +58,7 @@ import com.kingsrook.qqq.frontend.android.mobileapp.ui.authentication.OAuth2Logo
 import com.kingsrook.qqq.frontend.android.mobileapp.ui.authentication.OAuth2LogoutBinding
 import com.kingsrook.qqq.frontend.android.mobileapp.ui.authentication.OAuth2LogoutPhase
 import com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.LogoutResponseV1
+import com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.Auth0AuthenticationMetaData
 import com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.OAuth2AuthenticationMetaData
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -72,9 +76,11 @@ private const val TAG = "QViewModel"
  *******************************************************************************/
 open class QViewModel(
    val qqqRepository: QQQRepository,
-   private val dataStore: DataStore<Preferences>
+   private val dataStore: DataStore<Preferences>,
+   // Operator session and identity are sealed at rest (B-5); JVM tests inject a software-key cipher.
+   credentialCipher: CredentialCipher = androidKeystoreCredentialCipher()
 ) : ViewModel() {
-   private var settingsRepository: SettingsRepository = SettingsRepository(dataStore)
+   private var settingsRepository: SettingsRepository = SettingsRepository(dataStore, credentialCipher)
 
    ////////////////////////////////////////////////////////////////////////////////////////////////////////////
    // this should not get reset ever - it's added to avoid re-running splash animation on orientation change //
@@ -168,6 +174,14 @@ open class QViewModel(
    private val companyLogoutAttempt = OAuth2LogoutAttempt()
 
    /*******************************************************************************
+    ** Legacy Auth0 company sign-out (tier 2) was explicitly selected for the current [companyLogoutGeneration].
+    ** Ordinary app sign-out never sets it, so it never opens the provider's logout.
+    *******************************************************************************/
+   var auth0CompanyLogoutSelected: Boolean by mutableStateOf(false)
+      private set
+   private var auth0CompanyLogoutServer: String? = null
+
+   /*******************************************************************************
     ** Opaque login identity: callbacks and responses belong to their initiating server and generation.
     *******************************************************************************/
    class AuthenticationAttempt internal constructor(
@@ -182,7 +196,6 @@ open class QViewModel(
    private var authenticationJob: Job? = null
    private var logoutJob: Job? = null
    private var lastLogoutServerConfirmed = false
-   private var auth0ProviderLogoutJob: Job? = null
    private val settingsMutex = Mutex()
 
    /*******************************************************************************
@@ -572,7 +585,7 @@ open class QViewModel(
       viewModelScope.launch()
       {
          settingsMutex.withLock {
-            if (generation == authenticationGeneration) settingsRepository.setSessionUUID(value)
+            if (generation == authenticationGeneration) persistOperatorCredential { settingsRepository.setSessionUUID(value) }
          }
       }
    }
@@ -585,8 +598,19 @@ open class QViewModel(
       viewModelScope.launch()
       {
          settingsMutex.withLock {
-            if (generation == authenticationGeneration) settingsRepository.setSessionUserFullName(value)
+            if (generation == authenticationGeneration) persistOperatorCredential { settingsRepository.setSessionUserFullName(value) }
          }
+      }
+   }
+
+   /*******************************************************************************
+    ** A credential that cannot be sealed is not persisted (the session only lasts until restart); never crash.
+    *******************************************************************************/
+   private suspend fun persistOperatorCredential(write: suspend () -> Unit) {
+      try {
+         write()
+      } catch (exception: CredentialStorageException) {
+         Log.w(TAG, "Operator credentials could not be stored securely; the session will not survive a restart.")
       }
    }
 
@@ -634,7 +658,7 @@ open class QViewModel(
          var serverConfirmed = false
          var serverProblem: String? = null
          try {
-            settingsMutex.withLock { settingsRepository.setSessionUUID(""); settingsRepository.setSessionUserFullName("") }
+            settingsMutex.withLock { settingsRepository.clearOperatorSession() }
             if (providerLogout == null) endHostSession()
             try {
                serverConfirmed = kotlinx.coroutines.withTimeoutOrNull(3000) {
@@ -658,7 +682,7 @@ open class QViewModel(
                qqqRepository.setSessionUUID("")
             }
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-               settingsMutex.withLock { settingsRepository.setSessionUUID(""); settingsRepository.setSessionUserFullName("") }
+               settingsMutex.withLock { settingsRepository.clearOperatorSession() }
             }
             if (current) {
                isLogoutRequested = capturedIsLogoutRequested
@@ -785,17 +809,61 @@ open class QViewModel(
       companyLogoutGeneration++
       companyLogoutAttempt.cancel()
       companyLogoutBinding = null
+      auth0CompanyLogoutSelected = false
+      auth0CompanyLogoutServer = null
       companyLogoutPhase = OAuth2LogoutPhase.IDLE
    }
 
    /*******************************************************************************
-    ** Activity recreation may render logout again; each logical sign-out opens the provider only once.
+    ** Second tier for legacy Auth0 servers ("Sign out of company"): the same explicit host opt-in and confirmed-server
+    ** gate as Android OAuth2. App sign-out (requestLogout) never selects it.
     *******************************************************************************/
-   fun claimAuth0ProviderLogout(): Boolean {
-      val current = logoutJob ?: return false
-      if (auth0ProviderLogoutJob === current) return false
-      auth0ProviderLogoutJob = current
+   fun requestAuth0CompanyLogout() {
+      if (!isAuthenticated || logoutInProgress) return
+      if ((authenticationMetaDataLoadState as? LoadState.Success)?.value !is Auth0AuthenticationMetaData) return
+      requestLogout()
+      auth0CompanyLogoutSelected = true
+      auth0CompanyLogoutServer = environment.baseUrl
+      companyLogoutPhase = OAuth2LogoutPhase.PREPARING
+   }
+
+   /*******************************************************************************
+    ** Bind Auth0 company sign-out callbacks to their original server and logout generation.
+    *******************************************************************************/
+   fun isCurrentAuth0CompanyLogout(generation: Long): Boolean =
+      auth0CompanyLogoutSelected && generation == companyLogoutGeneration && auth0CompanyLogoutServer == environment.baseUrl &&
+         isLogoutRequested
+
+   /*******************************************************************************
+    ** Await Core's logout (never concurrently with the provider browser). True only when the server confirmed it
+    ** for this still-current, explicitly selected company sign-out; otherwise no provider logout may start.
+    *******************************************************************************/
+   suspend fun logOutForAuth0CompanyLogout(generation: Long): Boolean {
+      if (!isCurrentAuth0CompanyLogout(generation) || companyLogoutPhase != OAuth2LogoutPhase.PREPARING) return false
+      performLogout().join()
+      return isCurrentAuth0CompanyLogout(generation) && companyLogoutPhase == OAuth2LogoutPhase.PREPARING &&
+         lastLogoutServerConfirmed && !isAuthenticated && !logoutInProgress
+   }
+
+   /*******************************************************************************
+    ** Allow the Auth0 provider logout once, after the confirmed local and server invalidation.
+    *******************************************************************************/
+   fun beginAuth0CompanyLogoutBrowser(generation: Long): Boolean {
+      if (!isCurrentAuth0CompanyLogout(generation) || companyLogoutPhase != OAuth2LogoutPhase.PREPARING ||
+         isAuthenticated || logoutInProgress || !lastLogoutServerConfirmed
+      ) return false
+      companyLogoutPhase = OAuth2LogoutPhase.BROWSER
       return true
+   }
+
+   /*******************************************************************************
+    ** Finalize Auth0 company sign-out once; late or stale provider callbacks are ignored.
+    *******************************************************************************/
+   fun finishAuth0CompanyLogout(generation: Long, completed: Boolean) {
+      if (!isCurrentAuth0CompanyLogout(generation) || companyLogoutPhase == OAuth2LogoutPhase.FINISHED) return
+      companyLogoutPhase = OAuth2LogoutPhase.FINISHED
+      logoutMessage += if (completed) " Company sign-out completed."
+      else " Company sign-out did not complete. Your organization may still be signed in in the browser."
    }
 
    /*******************************************************************************

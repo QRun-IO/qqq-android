@@ -24,7 +24,8 @@ plugins {
    alias(libs.plugins.kotlin.android)
    kotlin("plugin.serialization")
    id("kotlinx-serialization")
-   id("com.vanniktech.maven.publish") version "0.30.0"
+   // Version pinned once in the root build script so it resolves on the locked root plugin classpath (K22-REPO-09).
+   id("com.vanniktech.maven.publish")
 }
 
 publishing {

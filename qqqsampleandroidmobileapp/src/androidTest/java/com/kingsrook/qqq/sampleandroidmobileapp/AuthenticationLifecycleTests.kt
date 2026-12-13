@@ -23,6 +23,7 @@ import com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.Man
 import com.kingsrook.qqq.frontend.android.mobileapp.container.QAppContainer
 import com.kingsrook.qqq.frontend.android.mobileapp.data.MockPreferencesDataStore
 import com.kingsrook.qqq.frontend.android.mobileapp.data.SESSION_UUID_KEY
+import com.kingsrook.qqq.frontend.android.mobileapp.data.SettingsRepository
 import com.kingsrook.qqq.frontend.android.mobileapp.ui.authentication.Auth0Browser
 import com.kingsrook.qqq.frontend.android.mobileapp.ui.authentication.LocalAuth0Browser
 import com.kingsrook.qqq.frontend.android.mobileapp.ui.authentication.QAuth0Login
@@ -194,6 +195,11 @@ class AuthenticationLifecycleTests : BaseTest() {
    }
 
    /*******************************************************************************
+    ** The persisted operator session, opened through the Keystore-sealed settings store (B-5: never plaintext).
+    *******************************************************************************/
+   private fun storedSession(fixture: Fixture): String = kotlinx.coroutines.runBlocking { SettingsRepository(fixture.store).getSessionUUID() }
+
+   /*******************************************************************************
     **
     *******************************************************************************/
    private fun assertCleared(fixture: Fixture) {
@@ -201,7 +207,8 @@ class AuthenticationLifecycleTests : BaseTest() {
          assertFalse(fixture.model.isAuthenticated)
          assertEquals("", fixture.model.sessionUUID)
          assertEquals("", fixture.cookie.get())
-         assertEquals("", fixture.store.preferences[SESSION_UUID_KEY])
+         assertEquals("", storedSession(fixture))
+         assertNull(fixture.store.preferences[SESSION_UUID_KEY])
       }
    }
 
@@ -232,14 +239,14 @@ class AuthenticationLifecycleTests : BaseTest() {
       ui.runOnIdle { fixture.model.switchEnvironment(second) {} }
       ui.waitUntil(5000) { fixture.model.environment == second && fixture.model.authenticationMetaDataLoadState is LoadState.Success }
       ui.runOnIdle { fixture.model.loginWithPassword("new", "synthetic-password") }
-      ui.waitUntil(5000) { fixture.model.isAuthenticated && fixture.store.preferences[SESSION_UUID_KEY] == "synthetic-session-2" }
+      ui.waitUntil(5000) { fixture.model.isAuthenticated && storedSession(fixture) == "synthetic-session-2" }
       fixture.release.complete(Unit)
       ui.waitUntil(5000) { fixture.discarded.size == 1 }
       ui.runOnIdle {
          assertEquals("synthetic-session-2", fixture.model.sessionUUID)
          assertEquals("synthetic-session-2", fixture.cookie.get())
          assertEquals("new", fixture.model.sessionUserFullName)
-         assertEquals("synthetic-session-2", fixture.store.preferences[SESSION_UUID_KEY])
+         assertEquals("synthetic-session-2", storedSession(fixture))
       }
       assertEquals(first.baseUrl to "synthetic-session-1", fixture.discarded.single())
    }
@@ -327,7 +334,7 @@ class AuthenticationLifecycleTests : BaseTest() {
       ui.waitForIdle()
       assertEquals(1, fixture.calls.get())
       fixture.release.complete(Unit)
-      ui.waitUntil(5000) { fixture.model.isAuthenticated && fixture.store.preferences[SESSION_UUID_KEY] == "synthetic-session-1" }
+      ui.waitUntil(5000) { fixture.model.isAuthenticated && storedSession(fixture) == "synthetic-session-1" }
       assertEquals(1, fixture.calls.get())
       assertEquals("synthetic-session-1", fixture.cookie.get())
       assertTrue(fixture.discarded.isEmpty())
@@ -340,8 +347,9 @@ class AuthenticationLifecycleTests : BaseTest() {
    fun failedProviderLogoutStillClearsLocalSessionAndCannotRestoreOnRestart() {
       val fixture = start(holdFirst = false)
       ui.runOnIdle { fixture.model.loginWithPassword("operator", "synthetic-password") }
-      ui.waitUntil(5000) { fixture.model.isAuthenticated && !fixture.store.preferences[SESSION_UUID_KEY].isNullOrBlank() }
-      ui.runOnIdle { fixture.model.requestLogout() }
+      ui.waitUntil(5000) { fixture.model.isAuthenticated && storedSession(fixture).isNotBlank() }
+      // B-9: provider logout runs only for the explicitly selected company tier, after Core confirms sign-out.
+      ui.runOnIdle { fixture.model.requestAuth0CompanyLogout() }
       ui.setContent { CompositionLocalProvider(LocalAuth0Browser provides fixture.browser) { QAuth0Logout(fixture.model) } }
       ui.waitUntil(5000) { fixture.logoutCallback.get() != null }
       requireNotNull(fixture.logoutCallback.get()).onFailure(AuthenticationException("synthetic_failure", "Synthetic provider cancellation"))
@@ -355,7 +363,7 @@ class AuthenticationLifecycleTests : BaseTest() {
          fixture.model.requestLogin()
          fixture.model.loginWithPassword("next", "synthetic-password")
       }
-      ui.waitUntil(5000) { fixture.model.isAuthenticated && fixture.store.preferences[SESSION_UUID_KEY] == "synthetic-session-2" }
+      ui.waitUntil(5000) { fixture.model.isAuthenticated && storedSession(fixture) == "synthetic-session-2" }
       requireNotNull(fixture.logoutCallback.get()).onSuccess(null)
       ui.waitForIdle()
       ui.runOnIdle {
@@ -382,7 +390,7 @@ class AuthenticationLifecycleTests : BaseTest() {
       ui.runOnIdle { redraw.value++ }
       assertEquals(1, fixture.browserCalls.get())
       requireNotNull(fixture.callback.get()).onSuccess(credentials())
-      ui.waitUntil(5000) { fixture.model.isAuthenticated && fixture.store.preferences[SESSION_UUID_KEY] == "synthetic-session-1" }
+      ui.waitUntil(5000) { fixture.model.isAuthenticated && storedSession(fixture) == "synthetic-session-1" }
       assertEquals(1, fixture.calls.get())
       assertEquals("synthetic-session-1", fixture.cookie.get())
       assertTrue(fixture.discarded.isEmpty())
@@ -418,7 +426,7 @@ class AuthenticationLifecycleTests : BaseTest() {
       ui.waitUntil(5000) { !fixture.model.logoutInProgress }
       assertCleared(fixture)
       ui.runOnIdle { fixture.model.loginWithPassword("next", "synthetic-password") }
-      ui.waitUntil(5000) { fixture.model.isAuthenticated && fixture.store.preferences[SESSION_UUID_KEY] == "synthetic-session-2" }
+      ui.waitUntil(5000) { fixture.model.isAuthenticated && storedSession(fixture) == "synthetic-session-2" }
       ui.runOnIdle {
          assertEquals(1, fixture.logoutCalls.get())
          assertEquals("synthetic-session-2", fixture.cookie.get())
@@ -434,7 +442,7 @@ class AuthenticationLifecycleTests : BaseTest() {
       val fixture = start(holdFirst = false, holdFinalWrite = true)
       val visible = mutableStateOf(true)
       ui.runOnIdle { fixture.model.loginWithPassword("operator", "synthetic-password") }
-      ui.waitUntil(5000) { fixture.model.isAuthenticated && !fixture.store.preferences[SESSION_UUID_KEY].isNullOrBlank() }
+      ui.waitUntil(5000) { fixture.model.isAuthenticated && storedSession(fixture).isNotBlank() }
       ui.runOnIdle { fixture.model.requestLogout() }
       ui.setContent {
          CompositionLocalProvider(LocalAuth0Browser provides fixture.browser) {

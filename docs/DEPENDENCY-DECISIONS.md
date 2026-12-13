@@ -35,14 +35,20 @@ The candidate now passes127 JVM tests, all34 selected TC22 shared native cases (
 
 Every configuration of every project is locked (`allprojects { dependencyLocking { lockAllConfigurations() } }` in the root `build.gradle.kts`), and so are the root plugin classpath and the settings classpath (`buildscript { configurations.classpath { resolutionStrategy.activateDependencyLocking() } }` in `build.gradle.kts` and `settings.gradle.kts`). The lock files are committed: `buildscript-gradle.lockfile` and `settings-gradle.lockfile` at the root, and `gradle.lockfile` in each of `qqq/android/core`, `qqq/android/mobileapp`, `qqqsampleandroidmobileapp`, `scanner-host` and `scanner-security-probe`.
 
-The lock mode is Gradle's default: a configuration with lock state must resolve exactly to it, and a configuration AGP resolves without lock state (detached or internal tool configurations such as lint and aapt2) still resolves normally. The Kotlin IDE-only `*DependenciesMetadata` configurations report some project dependencies as `FAILED` in the `dependencies` report; builds never resolve them.
+Every plugin is resolved on the locked root plugin classpath. The SDK modules' Maven publishing plugin (`com.vanniktech.maven.publish` 0.30.0) is declared once in the root `plugins {}` block with `apply false` and applied by `core` and `mobileapp` without a version, so it and its transitive dependencies are recorded in `buildscript-gradle.lockfile` (B-11). A module must not declare a plugin version of its own: that would resolve on the module's unlocked buildscript classpath.
 
-CI never writes locks. To change a dependency, in a dependency-update change only, with Java21 and Android SDK35:
+The lock mode is `LockMode.STRICT` for the projects, the root plugin classpath and the settings classpath (B-12). A locked configuration must resolve exactly to its lock state, and resolving a locked configuration that has no lock state fails the build ("does not have a lock state") instead of resolving freely. No configuration is exempted. The settings classpath has no dependencies (settings applies no plugins), and Gradle 8.7 does not write lock state for that empty configuration, so `settings-gradle.lockfile` records it explicitly as `empty=classpath`; `--write-locks` preserves the entry, and a settings plugin added without a lock update fails the build. AGP's tool configurations that it creates detached from the project's configuration container (aapt2, lint, the JDK image transform) are not lock-enabled by `lockAllConfigurations()` and are outside this guarantee; their versions follow the locked AGP version. The Kotlin IDE-only `*DependenciesMetadata` configurations report some project dependencies as `FAILED` in the `dependencies` report; builds never resolve them.
+
+CI never writes locks. To change a dependency, in a dependency-update change only, with Java21 and Android SDK35, write the locks with every task CI runs so every configuration they resolve gets lock state (the root `dependencies` task covers only the root project, so each project is named; the scanner's QA test build type resolves its own configurations):
 
 ```text
-./gradlew dependencies :qqq:android:core:dependencies :qqq:android:mobileapp:dependencies :qqqsampleandroidmobileapp:dependencies :scanner-host:dependencies :scanner-security-probe:dependencies --write-locks
-./gradlew :qqq:android:core:testDebugUnitTest :qqq:android:mobileapp:testDebugUnitTest :scanner-host:testDebugUnitTest :scanner-host:lintDebug :scanner-host:assembleDebug
+./gradlew --write-locks dependencies :qqq:android:core:dependencies :qqq:android:mobileapp:dependencies :qqqsampleandroidmobileapp:dependencies :scanner-host:dependencies :scanner-security-probe:dependencies testDebugUnitTest :scanner-host:lintDebug assembleDebug assembleDebugAndroidTest :qqq:android:core:assembleRelease :qqq:android:mobileapp:assembleRelease
+./gradlew --write-locks -PscannerTestBuildType=qa :scanner-host:dependencies :scanner-host:assembleQa :scanner-host:assembleQaAndroidTest
 ```
 
-The root `dependencies` task covers only the root project, so each project is named. The second command must pass without `--write-locks`; a version that differs from its lock fails resolution with "dependency was locked to version".
+Then verify without `--write-locks` (strict mode makes a missing or differing lock fail resolution):
 
+```text
+./gradlew testDebugUnitTest lintDebug assembleDebug compileDebugAndroidTestKotlin
+./gradlew -PscannerTestBuildType=qa :scanner-host:assembleQa :scanner-host:assembleQaAndroidTest
+```

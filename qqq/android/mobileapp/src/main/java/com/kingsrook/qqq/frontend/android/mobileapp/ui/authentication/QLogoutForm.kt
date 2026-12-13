@@ -41,46 +41,63 @@ import com.kingsrook.qqq.frontend.android.mobileapp.viewmodel.QViewModel
 
 
 /*******************************************************************************
+ ** Which sign-out surface to show. Provider (company) sign-out is chosen only by an explicit tier-2 selection;
+ ** every other sign-out, including ordinary sign-out on an Auth0 server, is the app tier.
+ *******************************************************************************/
+enum class LogoutSurface { OAUTH2_COMPANY, AUTH0_COMPANY, APP, UNSUPPORTED }
+
+/*******************************************************************************
+ ** Pure routing for [QLogoutForm] (B-9), kept separate so the tier rule is unit-tested.
+ *******************************************************************************/
+fun logoutSurface(authenticationMetaData: BaseAuthenticationMetaData, oauth2CompanyLogout: OAuth2LogoutBinding?, auth0CompanyLogoutSelected: Boolean): LogoutSurface =
+   when {
+      oauth2CompanyLogout != null -> LogoutSurface.OAUTH2_COMPANY
+      authenticationMetaData is Auth0AuthenticationMetaData -> if (auth0CompanyLogoutSelected) LogoutSurface.AUTH0_COMPANY else LogoutSurface.APP
+      authenticationMetaData is FullyAnonymousAuthenticationMetaData || authenticationMetaData is TableBasedAuthenticationMetaData ||
+         authenticationMetaData is OAuth2AuthenticationMetaData -> LogoutSurface.APP
+
+      else -> LogoutSurface.UNSUPPORTED
+   }
+
+/*******************************************************************************
  ** Display an appropriate logout screen/form, based on the authenticationMetaData
- ** type.
+ ** type and the explicitly selected sign-out tier.
  *******************************************************************************/
 @Composable
 fun QLogoutForm(qViewModel: QViewModel, authenticationMetaData: BaseAuthenticationMetaData, modifier: Modifier = Modifier) {
-   qViewModel.companyLogoutBinding?.let {
-      QOAuth2Logout(qViewModel, it)
-      return
+   val oauth2CompanyLogout = qViewModel.companyLogoutBinding
+   when (logoutSurface(authenticationMetaData, oauth2CompanyLogout, qViewModel.auth0CompanyLogoutSelected)) {
+      LogoutSurface.OAUTH2_COMPANY -> QOAuth2Logout(qViewModel, requireNotNull(oauth2CompanyLogout))
+      LogoutSurface.AUTH0_COMPANY -> QAuth0Logout(qViewModel, modifier)
+      LogoutSurface.APP -> QAppSignOut(qViewModel)
+      LogoutSurface.UNSUPPORTED -> Text("Error: Unrecognized AuthenticationMetaData type: ${authenticationMetaData.javaClass.simpleName}", color = Color.Red)
    }
-   when (authenticationMetaData) {
-      is Auth0AuthenticationMetaData -> {
-         QAuth0Logout(qViewModel, modifier)
-      }
+}
 
-      is FullyAnonymousAuthenticationMetaData, is TableBasedAuthenticationMetaData, is OAuth2AuthenticationMetaData -> {
-         LaunchedEffect(true)
-         {
-            ///////////////////////////////////////////////////////////////////
-            // only run the logout code the first time this code is rendered //
-            ///////////////////////////////////////////////////////////////////
-            qViewModel.logOut();
-         }
+/*******************************************************************************
+ ** Tier 1, app sign-out: ends the QQQ session only and never opens a provider logout.
+ *******************************************************************************/
+@Composable
+private fun QAppSignOut(qViewModel: QViewModel) {
+   LaunchedEffect(true)
+   {
+      ///////////////////////////////////////////////////////////////////
+      // only run the logout code the first time this code is rendered //
+      ///////////////////////////////////////////////////////////////////
+      qViewModel.logOut()
+   }
 
-         FullSizedAllCenteredColumn()
-         {
-            // A backend sign-out failure is shown as an error, never hidden behind a plain "Signed out".
-            Text(
-               qViewModel.logoutMessage.ifEmpty { "Signing out…" }, modifier = Modifier.padding(bottom = 16.dp).testTag("logout.message"),
-               color = if (qViewModel.logoutWarning != null) MaterialTheme.colorScheme.error else Color.Unspecified
-            )
+   FullSizedAllCenteredColumn()
+   {
+      // A backend sign-out failure is shown as an error, never hidden behind a plain "Signed out".
+      Text(
+         qViewModel.logoutMessage.ifEmpty { "Signing out…" }, modifier = Modifier.padding(bottom = 16.dp).testTag("logout.message"),
+         color = if (qViewModel.logoutWarning != null) MaterialTheme.colorScheme.error else Color.Unspecified
+      )
 
-            Button(enabled = !qViewModel.logoutInProgress, onClick = { qViewModel.requestLogin() })
-            {
-               Text("Log back in")
-            }
-         }
-      }
-
-      else -> {
-         Text("Error: Unrecognized AuthenticationMetaData type: ${authenticationMetaData.javaClass.simpleName}", color = Color.Red)
+      Button(enabled = !qViewModel.logoutInProgress, onClick = { qViewModel.requestLogin() })
+      {
+         Text("Log back in")
       }
    }
 }

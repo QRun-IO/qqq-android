@@ -482,7 +482,7 @@ class ProcessSubmissionTest {
          val repository = SubmissionRepository().apply { cancelFailures = 2 }
          val process = model(repository)
          QAppContainer.availableEnvironments = listOf(Environment("Test", "https://example.invalid"))
-         val host = QViewModel(repository, MockPreferencesDataStore())
+         val host = QViewModel(repository, MockPreferencesDataStore(), com.kingsrook.qqq.frontend.android.mobileapp.data.TEST_CREDENTIAL_CIPHER)
          // This policy fixture owns only navigation; skip Android-backed startup/authentication work.
          host.viewModelScope.coroutineContext.cancelChildren()
          host.activeProcessViewModel = process

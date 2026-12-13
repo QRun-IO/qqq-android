@@ -25,61 +25,72 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import com.auth0.android.authentication.AuthenticationException
 import com.auth0.android.callback.Callback
 import com.kingsrook.qqq.frontend.android.mobileapp.ui.common.FullSizedAllCenteredColumn
 import com.kingsrook.qqq.frontend.android.mobileapp.viewmodel.QViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /*******************************************************************************
- ** Complete local QQQ invalidation before the explicitly selected provider browser sign-out.
+ ** Tier 2 for legacy Auth0 servers, shown only after an explicit company sign-out selection (B-9). Core's logout is
+ ** awaited first; the provider browser opens only when the server confirmed it, never concurrently and never for an
+ ** ordinary app sign-out.
  *******************************************************************************/
 @Composable
 fun QAuth0Logout(qViewModel: QViewModel, modifier: Modifier = Modifier) {
    val context = LocalContext.current
    val launcher = LocalAuth0Browser.current
    val scope = rememberCoroutineScope()
-   var providerMessage by remember { mutableStateOf("Provider sign-out has not been confirmed.") }
-   LaunchedEffect(qViewModel)
+   val generation = qViewModel.companyLogoutGeneration
+   LaunchedEffect(qViewModel, generation)
    {
-      // Local QQQ sign-out must not depend on a browser callback (including cancellation or failure).
-      qViewModel.logOut()
-      if (!qViewModel.claimAuth0ProviderLogout()) return@LaunchedEffect
-      val callback = object : Callback<Void?, AuthenticationException> {
-         /*******************************************************************************
-          ** Report provider sign-out failure without restoring the already invalidated QQQ identity.
-          *******************************************************************************/
-         override fun onFailure(error: AuthenticationException) {
-            scope.launch { providerMessage = "Provider sign-out could not be confirmed. Your provider may still be signed in." }
-         }
-
-         /*******************************************************************************
-          ** Record provider completion without adopting credentials or reopening private navigation.
-          *******************************************************************************/
-         override fun onSuccess(result: Void?) {
-            scope.launch { providerMessage = "Provider sign-out confirmed." }
-         }
-      }
+      if (!qViewModel.isCurrentAuth0CompanyLogout(generation) || qViewModel.companyLogoutPhase != OAuth2LogoutPhase.PREPARING) return@LaunchedEffect
       try {
+         if (!qViewModel.logOutForAuth0CompanyLogout(generation)) {
+            qViewModel.finishAuth0CompanyLogout(generation, false)
+            return@LaunchedEffect
+         }
+         if (!qViewModel.beginAuth0CompanyLogoutBrowser(generation)) return@LaunchedEffect
+         val callback = object : Callback<Void?, AuthenticationException> {
+            /*******************************************************************************
+             ** Report provider sign-out failure without restoring the already invalidated QQQ identity.
+             *******************************************************************************/
+            override fun onFailure(error: AuthenticationException) {
+               scope.launch { qViewModel.finishAuth0CompanyLogout(generation, false) }
+            }
+
+            /*******************************************************************************
+             ** Record provider completion without adopting credentials or reopening private navigation.
+             *******************************************************************************/
+            override fun onSuccess(result: Void?) {
+               scope.launch { qViewModel.finishAuth0CompanyLogout(generation, true) }
+            }
+         }
          launcher.logout(context, QAuth0Service.makeAuth0Instance(qViewModel), QAuth0Service.scheme, callback)
+      } catch (exception: CancellationException) {
+         // A cancelled preparation is deliberately not replayed after recreation or server changes.
+         qViewModel.finishAuth0CompanyLogout(generation, false)
+         throw exception
       } catch (exception: Exception) {
-         providerMessage = "Provider sign-out could not be started."
+         qViewModel.finishAuth0CompanyLogout(generation, false)
       }
    }
    FullSizedAllCenteredColumn(modifier) {
       Text(
-         qViewModel.logoutMessage.ifBlank { "Signing out…" },
+         qViewModel.logoutMessage.ifBlank { "Signing out…" }, Modifier.testTag("auth0.logoutMessage"),
          color = if (qViewModel.logoutWarning != null) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified
       )
-      Text(providerMessage)
-      Button(onClick = { qViewModel.requestLogin() }, enabled = !qViewModel.logoutInProgress) { Text("Log back in") }
+      if (qViewModel.companyLogoutPhase == OAuth2LogoutPhase.BROWSER)
+         Button(onClick = { qViewModel.finishAuth0CompanyLogout(generation, false) }) { Text("Cancel company sign-out") }
+      Button(
+         onClick = { qViewModel.requestLogin() },
+         enabled = !qViewModel.logoutInProgress && qViewModel.companyLogoutPhase == OAuth2LogoutPhase.FINISHED
+      ) { Text("Log back in") }
    }
 }

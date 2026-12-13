@@ -15,7 +15,10 @@ import com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.Nat
 import com.kingsrook.qqq.frontend.android.core.model.metadata.authentication.OAuth2AuthenticationMetaData
 import com.kingsrook.qqq.frontend.android.core.model.processes.ProcessStepResult
 import com.kingsrook.qqq.frontend.android.mobileapp.container.QAppContainer
+import com.kingsrook.qqq.frontend.android.mobileapp.data.ENCRYPTED_SESSION_UUID_KEY
 import com.kingsrook.qqq.frontend.android.mobileapp.data.MockPreferencesDataStore
+import com.kingsrook.qqq.frontend.android.mobileapp.data.SettingsRepository
+import com.kingsrook.qqq.frontend.android.mobileapp.data.TEST_CREDENTIAL_CIPHER
 import com.kingsrook.qqq.frontend.android.mobileapp.data.SESSION_USER_FULL_NAME_KEY
 import com.kingsrook.qqq.frontend.android.mobileapp.data.SESSION_UUID_KEY
 import com.kingsrook.qqq.frontend.android.mobileapp.ui.authentication.OAUTH2_FORCE_REAUTH_PARAMETERS
@@ -164,12 +167,15 @@ class QViewModelLogoutTest {
             val store = MockPreferencesDataStore()
             val repository = LogoutRepository()
             val model = signedInModel(repository, store)
-            assertEquals("session-1", store.preferences[com.kingsrook.qqq.frontend.android.mobileapp.data.SESSION_UUID_KEY])
+            assertNull(store.preferences[SESSION_UUID_KEY])
+            assertNotNull(store.preferences[ENCRYPTED_SESSION_UUID_KEY])
+            assertEquals("session-1", SettingsRepository(store, TEST_CREDENTIAL_CIPHER).getSessionUUID())
             if (provider) assertNotNull(companyLogout(model))
             else { model.requestLogout(); model.logOut().join() }
-            assertNull(store.preferences[com.kingsrook.qqq.frontend.android.mobileapp.data.SESSION_UUID_KEY]?.takeIf { it.isNotEmpty() })
+            assertNull(store.preferences[SESSION_UUID_KEY]?.takeIf { it.isNotEmpty() })
+            assertNull(store.preferences[ENCRYPTED_SESSION_UUID_KEY])
             val restartedRepository = LogoutRepository()
-            val restarted = QViewModel(restartedRepository, store)
+            val restarted = QViewModel(restartedRepository, store, TEST_CREDENTIAL_CIPHER)
             advanceUntilIdle()
             assertFalse(restarted.isAuthenticated)
             assertEquals("", restarted.sessionUUID)
@@ -391,7 +397,7 @@ class QViewModelLogoutTest {
       repository: LogoutRepository, store: MockPreferencesDataStore = MockPreferencesDataStore(), expectedSession: String = "session-1"
    ): QViewModel {
       QAppContainer.availableEnvironments = listOf(Environment("Test", SERVER))
-      val model = QViewModel(repository, store)
+      val model = QViewModel(repository, store, TEST_CREDENTIAL_CIPHER)
       advanceUntilIdle()
       signIn(model)
       assertTrue(model.isAuthenticated)
