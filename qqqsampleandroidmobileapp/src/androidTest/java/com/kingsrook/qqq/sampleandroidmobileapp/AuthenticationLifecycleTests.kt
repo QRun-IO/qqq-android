@@ -443,7 +443,7 @@ class AuthenticationLifecycleTests : BaseTest() {
       val visible = mutableStateOf(true)
       ui.runOnIdle { fixture.model.loginWithPassword("operator", "synthetic-password") }
       ui.waitUntil(5000) { fixture.model.isAuthenticated && storedSession(fixture).isNotBlank() }
-      ui.runOnIdle { fixture.model.requestLogout() }
+      ui.runOnIdle { fixture.model.requestAuth0CompanyLogout() }
       ui.setContent {
          CompositionLocalProvider(LocalAuth0Browser provides fixture.browser) {
             if (visible.value) QAuthenticationWrapper(fixture.model)
@@ -456,7 +456,7 @@ class AuthenticationLifecycleTests : BaseTest() {
          assertTrue(fixture.model.logoutInProgress)
       }
       fixture.store.releaseWrite.complete(Unit)
-      ui.waitUntil(5000) { !fixture.model.logoutInProgress }
+      ui.waitUntil(5000) { !fixture.model.logoutInProgress && fixture.providerLogoutCalls.get() == 1 }
       assertEquals(1, fixture.logoutCalls.get())
       assertEquals(1, fixture.providerLogoutCalls.get())
       // The retained model's completed sign-out is still idempotent when the logout form remounts.
